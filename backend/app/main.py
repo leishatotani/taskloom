@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from app.allocation import greedy_allocate, load_balance_stats, loads_from_assignments
 from app.config import settings
 from app.jira_client import JiraAdapter, get_jira_adapter
+from app.learning import compute_affinity, task_text
 from app.optimizer import optimal_allocate, random_allocate, round_robin_allocate
 from app.pdf_reader import extract_text
 from app.planning import critical_path, schedule_sprints, validate_dependencies
@@ -34,7 +35,8 @@ app.add_middleware(
 
 Method = Literal["optimal", "greedy", "round_robin", "random"]
 METHODS = {
-    "optimal": lambda tasks, devs: optimal_allocate(tasks, devs),
+    "optimal": lambda tasks, devs: optimal_allocate(
+        tasks, devs, affinity=compute_affinity(tasks, devs, store.list_overrides())),
     "greedy": lambda tasks, devs: greedy_allocate(tasks, devs),
     "round_robin": lambda tasks, devs: round_robin_allocate(tasks, devs),
     "random": lambda tasks, devs: random_allocate(tasks, devs, seed=0),
@@ -289,9 +291,29 @@ def edit_assignment(prd_id: int, task_id: str, body: AssignmentOverride) -> dict
         raise HTTPException(status_code=404, detail=f"Task {task_id} not in PRD {prd_id}")
     if body.developer_id is not None and store.dev_by_id(body.developer_id) is None:
         raise HTTPException(status_code=400, detail=f"Unknown developer {body.developer_id}")
+    if body.developer_id is not None and rec.assignments.get(task_id) != body.developer_id:
+        task = next(t for t in rec.tasks if t.id == task_id)
+        store.add_override(rec.id, task_id, task_text(task), body.developer_id)  # remember the lead's choice
     rec.assignments[task_id] = body.developer_id
     store.save(rec)
     return _view(rec)
+
+
+@app.get("/api/learning", tags=["learning"])
+def learning_summary() -> dict:
+    """What the system has learned from the Team Lead's overrides so far."""
+    overrides = store.list_overrides()
+    names = {d.id: d.name for d in store.developers}
+    per_dev: dict[str, int] = {}
+    for o in overrides:
+        per_dev[names.get(o["developer_id"], o["developer_id"])] = per_dev.get(names.get(o["developer_id"], o["developer_id"]), 0) + 1
+    return {"n_overrides": len(overrides), "per_developer": per_dev}
+
+
+@app.delete("/api/learning", tags=["learning"])
+def reset_learning() -> dict:
+    store.clear_overrides()
+    return {"cleared": True}
 
 
 @app.post("/api/portfolio/allocate", tags=["portfolio"])

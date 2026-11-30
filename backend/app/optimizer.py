@@ -72,9 +72,16 @@ def round_robin_allocate(tasks: list[Task], developers: list[Developer]) -> Allo
 
 
 def optimal_allocate(
-    tasks: list[Task], developers: list[Developer], time_limit_s: float = 5.0
+    tasks: list[Task],
+    developers: list[Developer],
+    time_limit_s: float = 5.0,
+    affinity: dict[tuple[str, str], int] | None = None,
 ) -> AllocationResult:
-    """CP-SAT optimizer: respects role and capacity, minimizes the heaviest load."""
+    """CP-SAT optimizer: respects role and capacity, minimizes the heaviest load.
+
+    `affinity` (task_id, developer_id) -> bonus is a third, lowest-priority goal: it only
+    decides between plans that are equally good on assigned work and on balance.
+    """
     model = cp_model.CpModel()
     x: dict[tuple[str, str], cp_model.IntVar] = {}
     for t in tasks:
@@ -103,12 +110,16 @@ def optimal_allocate(
     for d in developers:
         if not isinstance(load[d.id], int):
             model.Add(load[d.id] <= max_load)
-    big = (sum(t.points for t in tasks) or 1) + 1
+    affinity = affinity or {}
+    aff_terms = [affinity[k] * x[k] for k in x if k in affinity]
+    aff_total = sum(affinity[k] for k in x if k in affinity)
+    w_balance = aff_total + 1                      # balance outranks any affinity
+    big = ((sum(t.points for t in tasks) or 1) + 1) * w_balance  # assigned work outranks balance
     assigned_value = sum(
         t.priority_weight * t.points * x[(t.id, d.id)]
         for t in tasks for d in developers if (t.id, d.id) in x
     )
-    model.Maximize(assigned_value * big - max_load)
+    model.Maximize(assigned_value * big - max_load * w_balance + (sum(aff_terms) if aff_terms else 0))
 
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = time_limit_s

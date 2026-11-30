@@ -52,6 +52,15 @@ class PRDRow(Base):
     jira_json = Column(Text, nullable=False, default="[]")
 
 
+class OverrideRow(Base):
+    __tablename__ = "overrides"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    prd_id = Column(Integer, nullable=False)
+    task_id = Column(String, nullable=False)
+    text = Column(Text, nullable=False)
+    developer_id = Column(String, nullable=False)
+
+
 @dataclass
 class PRDRecord:
     id: int
@@ -167,9 +176,27 @@ class Store:
             row.approved, row.jira_json = rec.approved, json.dumps(rec.jira)
             s.commit()
 
+    # ---- learned overrides ----
+    def add_override(self, prd_id: int, task_id: str, text: str, developer_id: str) -> None:
+        with Session(self.engine) as s:
+            s.add(OverrideRow(prd_id=prd_id, task_id=task_id, text=text, developer_id=developer_id))
+            s.commit()
+
+    def list_overrides(self) -> list[dict]:
+        with Session(self.engine) as s:
+            rows = s.execute(select(OverrideRow).order_by(OverrideRow.id)).scalars().all()
+            return [{"prd_id": r.prd_id, "task_id": r.task_id, "text": r.text,
+                     "developer_id": r.developer_id} for r in rows]
+
+    def clear_overrides(self) -> None:
+        with Session(self.engine) as s:
+            s.execute(delete(OverrideRow))
+            s.commit()
+
     def reset(self) -> None:
         """Test helper — restore a pristine store."""
         with Session(self.engine) as s:
+            s.execute(delete(OverrideRow))
             s.execute(delete(PRDRow))
             s.execute(delete(DevRow))
             s.commit()
