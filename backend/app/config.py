@@ -1,0 +1,51 @@
+"""Application settings, loaded from environment / backend/.env.
+
+Uses pydantic-settings so secrets (Jira token, DB URL) never live in code.
+Copy .env.example -> .env and fill in real values.
+"""
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Use the OS certificate store for HTTPS so calls to Jira Cloud succeed behind a
+# corporate TLS-inspecting proxy (whose root CA isn't in certifi). No-op if absent.
+try:
+    import truststore
+
+    truststore.inject_into_ssl()
+except Exception:  # pragma: no cover
+    pass
+
+BASE_DIR = Path(__file__).resolve().parent.parent  # -> backend/
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=BASE_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # --- App ---
+    app_name: str = "Smart PRD-Based Task Planning & Allocation System"
+    version: str = "0.1.0"
+
+    # --- Database (PostgreSQL) ---
+    database_url: str = "postgresql+psycopg2://postgres:postgres@localhost:5432/prd_planner"
+
+    # --- LM Studio (local, OpenAI-compatible) ---
+    lm_studio_base_url: str = "http://localhost:1234/v1"
+    lm_studio_api_key: str = "lm-studio"  # placeholder; LM Studio ignores it
+    lm_model_id: str = "phi-4-mini-instruct"  # 3-4B fits this CPU-bound machine (see docs/hardware-profile.md)
+
+    # --- Jira Cloud REST API v3 ---
+    jira_base_url: str = ""              # https://<your-domain>.atlassian.net
+    jira_email: str = ""
+    jira_api_token: str = ""
+    jira_project_key: str = "PROJ"
+
+    # --- Demo / offline safety nets ---
+    use_mock_slm: bool = False           # if true, extraction returns canned tasks (no LM Studio)
+
+
+settings = Settings()

@@ -1,0 +1,41 @@
+# Smart PRD-Based Task Planning & Allocation System — backend dependencies
+# Python 3.10 (install into the project .venv, never globally)
+
+# --- Web framework ---
+fastapi
+uvicorn[standard]
+python-multipart            # file uploads (PRD upload)
+
+# --- Config & validation ---
+pydantic                    # v2 (data contracts, SLM output validation)
+pydantic-settings           # .env-driven settings
+email-validator             # pydantic EmailStr (developer registry)
+
+# --- Database ---
+sqlalchemy
+psycopg2-binary             # PostgreSQL driver
+alembic                     # schema migrations
+
+# --- SLM / LM Studio (OpenAI-compatible local server) ---
+openai>=1.50,<2             # points at http://localhost:1234/v1; pin to 1.x Chat Completions API
+                            #   (json_schema structured output). <2 avoids breaking API changes.
+# instructor                # OPTIONAL: convenience wrapper for structured-output + retry. Omitted because
+#                            #   current versions conflict with the openai 1.x SDK, and we implement the
+#                            #   same grammar-JSON + Pydantic-validate + bounded-retry loop directly.
+
+# --- HTTP client (Jira Cloud REST v3) ---
+httpx
+truststore                  # trust the OS cert store (needed behind corporate TLS-inspecting proxies)
+
+# --- Allocation / optimization engine ---
+ortools                     # CP-SAT (main allocation contribution)
+scipy                       # linear_sum_assignment (Hungarian baseline)
+numpy
+
+# --- PRD parsing (PDF / text) ---
+pymupdf                     # read PRDs delivered as PDF
+
+# --- Dev & test ---
+pytest
+pytest-asyncio
+ruff                        # lint + format

@@ -1,0 +1,50 @@
+========================================================================
+ READ ME FIRST  —  restore 2 files before running the project
+========================================================================
+
+To get this project past email attachment filters (Gmail blocks archives
+that contain JavaScript files), two configuration files were renamed to
+plain ".txt". You MUST rename them back before building or running the
+frontend, or the build will fail.
+
+FILES TO RENAME (in the "frontend" folder):
+
+    frontend/eslint.config.txt    -->   frontend/eslint.config.mjs
+    frontend/postcss.config.txt   -->   frontend/postcss.config.mjs
+
+------------------------------------------------------------------------
+EASIEST WAY  —  run the included script (needs Python installed)
+------------------------------------------------------------------------
+
+From inside this "prd-task-planner" folder, run:
+
+    python restore.py
+
+It renames both files back automatically and confirms it is done.
+
+------------------------------------------------------------------------
+OR rename them by hand
+------------------------------------------------------------------------
+
+Windows (PowerShell), from inside this folder:
+
+    Rename-Item frontend\eslint.config.txt  eslint.config.mjs
+    Rename-Item frontend\postcss.config.txt postcss.config.mjs
+
+macOS / Linux, from inside this folder:
+
+    mv frontend/eslint.config.txt  frontend/eslint.config.mjs
+    mv frontend/postcss.config.txt frontend/postcss.config.mjs
+
+------------------------------------------------------------------------
+AFTER RENAMING
+------------------------------------------------------------------------
+
+Follow README.md to run the project. The quickest way (with Docker):
+
+    docker compose up --build
+
+then open  http://localhost:3000
+
+That's it. Nothing else was changed — only those two files were renamed.
+========================================================================

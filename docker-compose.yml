@@ -1,0 +1,30 @@
+# Smart PRD-Based Task Planning & Allocation — one-command demo.
+#   docker compose up --build      then open http://localhost:3000
+#
+# Default = fully self-contained offline demo (mock SLM + mock Jira): no LM Studio,
+# no Jira, no network needed. The whole 7-step flow works from mock data.
+
+services:
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      USE_MOCK_SLM: "true"            # self-contained demo — set "false" to use a real LM Studio
+      # --- Optional: real local LM Studio on the host ---
+      # LM_STUDIO_BASE_URL: "http://host.docker.internal:1234/v1"
+      # LM_MODEL_ID: "phi-4-mini-instruct"
+      # --- Optional: real Jira write-back (see docs/setup-docker.md re: corporate CA) ---
+      # JIRA_BASE_URL: "https://designprojectminor.atlassian.net"
+      # JIRA_EMAIL: "you@example.com"
+      # JIRA_API_TOKEN: "<token>"
+      # JIRA_PROJECT_KEY: "SCRUM"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the container reach a host LM Studio
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
