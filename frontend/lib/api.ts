@@ -205,3 +205,11 @@ export function reassign(id: number, taskId: string, developerId: string | null)
 export function approve(id: number): Promise<PRDView> {
   return jf(`${API}/api/prds/${id}/approve`, { method: "POST" });
 }
+
+export function getLearning(): Promise<{ n_overrides: number; per_developer: Record<string, number> }> {
+  return jf(`${API}/api/learning`);
+}
+
+export function resetLearning(): Promise<{ cleared: boolean }> {
+  return jf(`${API}/api/learning`, { method: "DELETE" });
+}

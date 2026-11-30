@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { ComparePanel } from "./components/ComparePanel";
+import { LearningBadge } from "./components/LearningBadge";
 import { PlanPanel } from "./components/PlanPanel";
 import { PortfolioTab } from "./components/PortfolioTab";
 import { TeamTab } from "./components/TeamTab";
@@ -333,6 +334,7 @@ export default function Home() {
 
             {isAllocated && (
               <>
+                <LearningBadge refreshKey={JSON.stringify(view.assignments)} />
                 <PlanPanel
                   prdId={view.id}
                   tasks={view.tasks}
