@@ -127,8 +127,10 @@ class RealJira:
             headers=self._headers,
             json={
                 "type": {"name": "Blocks"},
-                "inwardIssue": {"key": blocked_key},   # "is blocked by"
-                "outwardIssue": {"key": blocker_key},  # "blocks"
+                # Verified against a live Jira site: the issue in `inwardIssue` is the one that
+                # "blocks"; the one in `outwardIssue` is "blocked by" it.
+                "inwardIssue": {"key": blocker_key},
+                "outwardIssue": {"key": blocked_key},
             },
         )
         if resp.status_code >= 300:

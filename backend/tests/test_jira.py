@@ -58,3 +58,21 @@ def test_real_jira_builds_correct_request():
     assert fields["description"]["type"] == "doc"          # ADF, not a plain string
     assert fields["assignee"]["accountId"] == "acc-9"      # accountId, not username
     assert fields["labels"] == ["backend"]
+
+
+def test_real_jira_link_direction():
+    """The blocker goes in `inwardIssue` (verified against a live Jira site)."""
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(201)
+
+    jira = RealJira(base_url="https://x.atlassian.net", email="a@b.c", api_token="t", project_key="K",
+                    client=httpx.Client(transport=httpx.MockTransport(handler)))
+    jira.link_issues(blocker_key="K-1", blocked_key="K-2")
+    assert captured["url"].endswith("/rest/api/3/issueLink")
+    assert captured["body"]["type"]["name"] == "Blocks"
+    assert captured["body"]["inwardIssue"]["key"] == "K-1"
+    assert captured["body"]["outwardIssue"]["key"] == "K-2"

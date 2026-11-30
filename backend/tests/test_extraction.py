@@ -56,3 +56,11 @@ def test_rule_based_ui_task_depends_on_api_task():
 
 def test_rule_based_never_returns_empty():
     assert len(RuleBasedExtractor().extract_tasks("lorem ipsum dolor sit amet").tasks) == 1
+
+
+def test_rule_based_titles_start_with_the_action():
+    tasks = RuleBasedExtractor().extract_tasks(
+        "Users must be able to reset their password by email. The service must be deployed with a CI pipeline.").tasks
+    titles = [t.title for t in tasks]
+    assert any(t.startswith("Reset their password") for t in titles)
+    assert not any(t.lower().startswith(("be ", "the ")) for t in titles)

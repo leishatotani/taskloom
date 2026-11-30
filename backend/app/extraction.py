@@ -110,9 +110,12 @@ _BIG = r"\b(integrat\w*|real-time|realtime|payment|search|recommend\w*|migrat\w*
 
 
 def _clean_title(sentence: str) -> str:
-    s = re.sub(_REQ, "", sentence, flags=re.I)
+    # drop phrases like "must be able to", "should", "needs to" so the title starts with the action
+    s = re.sub(r"\b(?:must|should|shall|will|can|needs? to|has to)\b(?:\s+be\s+able\s+to|\s+be)?", "", sentence, flags=re.I)
+    s = re.sub(r"\b(?:be able to|able to|ability to)\b", "", s, flags=re.I)
+    s = re.sub(_REQ, "", s, flags=re.I)
     s = re.sub(r"\s+", " ", s).strip(" ,.;:-")
-    s = re.sub(r"^(users?|the system|the app|the service|admins?)\s+", "", s, flags=re.I).strip()
+    s = re.sub(r"^(?:(?:the|a|an)\s+)?(users?|shoppers?|customers?|managers?|patients?|employees?|the system|the app|the service|the site|the platform|admins?|doctors?)\s+", "", s, flags=re.I).strip()
     return (s[:1].upper() + s[1:])[:120] or sentence[:120]
 
 
