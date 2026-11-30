@@ -1,72 +1,55 @@
-# Architecture — how the system works
+# Architecture: how Taskloom works
 
 ## The big picture
-
 ```
- Browser (Next.js / React)            Backend (Python / FastAPI)                 Outside world
- ┌──────────────────────┐   HTTP    ┌────────────────────────────────┐
- │ Plan | Multiple PRDs │ ───────►  │ main.py        (the endpoints) │ ──►  Ollama / LM Studio
- │ | Team               │ ◄───────  │  ├ extraction.py + slm.py      │      (local AI model)
- └──────────────────────┘   JSON    │  ├ optimizer.py, allocation.py │
-                                    │  ├ planning.py                 │ ──►  Jira Cloud REST API
-                                    │  ├ learning.py                 │
-                                    │  ├ jira_client.py              │
-                                    │  └ store.py                    │ ──►  SQLite / PostgreSQL
-                                    └────────────────────────────────┘
+ Browser (Next.js / React)                 Backend (Python / FastAPI)                       Outside
+ ┌───────────────────────────┐   HTTP     ┌──────────────────────────────────────┐
+ │ Landing · Sign in         │  + login   │ main.py     all endpoints            │ ──► AI model (Ollama / LM Studio, local)
+ │ Projects · Board · Plan   │  token     │ deps.py     who are you, what may you│
+ │ People · My tasks         │ ◄────────► │ logic.py    board, auto-assign, sync │ ──► Jira Cloud REST API
+ │ Settings · Platform       │   JSON     │ optimizer.py planning.py learning.py │
+ └───────────────────────────┘            │ extraction.py slm.py jira_client.py  │ ──► SQLite / PostgreSQL
+                                          │ security.py store.py                 │
+                                          └──────────────────────────────────────┘
 ```
 
-## One request, step by step (what happens when you click the buttons)
+## Who owns what (data model)
+`Workspace` (company) → has `Settings` (roles, units, AI, encrypted Jira), `Logins` with an access role, `People` (who can receive work),
+`Projects` → each with a **project team** (person + share of time) and `PRDs` → each with `Tasks`, their assignments, explanations and Jira keys.
+Also: `Invites`, `Overrides` (the lead's corrections, for learning) and an `Audit log`.
 
-| Button | Endpoint | What the code does |
+## What happens when you use it
+| You do | What the system does | Code |
 |---|---|---|
-| Extract tasks | `POST /api/prds/{id}/extract` | `slm.py` sends the PRD to the model, forcing JSON output. `schemas.py` (Pydantic) validates it. `extraction.py` repairs small mistakes. Tasks are saved to the DB. |
-| Suggest allocation | `POST /api/prds/{id}/allocate?method=` | `optimizer.py` (CP-SAT) or a baseline picks a developer for every task. Saved to the DB. |
-| (dropdown) reassign | `PUT /api/prds/{id}/assignments/{task}` | Saves the lead's choice and **remembers it** in the `overrides` table (`learning.py`). |
-| Run comparison | `GET /api/prds/{id}/compare` | Runs all four methods and returns spread / max load / capacity violations. |
-| Sprint plan (auto) | `GET /api/prds/{id}/plan` | `planning.py` checks dependency problems, finds the critical path, lays tasks out in sprints. |
-| Approve → Jira | `POST /api/prds/{id}/approve` | `jira_client.py` creates a ticket per task, sets the assignee, links "blocks" relations. |
+| Sign up / sign in | Creates a workspace and its first admin; password stored as a salted hash; returns a signed token | `main.py`, `security.py` |
+| Every request | Reads the token and the chosen workspace, finds your access role, refuses anything above it | `deps.py` |
+| Extract tasks | The AI (or the built-in reader) turns the PRD into tasks using *this company's* role list; output is validated, repaired and mapped onto the roles | `slm.py`, `extraction.py` |
+| Auto-assign | Builds the project team, keeps manual choices, solves the best split for the rest, writes a plain-words reason per task | `logic.py`, `optimizer.py` |
+| Drag a task | Saves the new owner and **remembers the choice** so similar tasks lean that way next time | `main.py: assign`, `learning.py` |
+| Open the plan | Checks dependency loops, finds the longest chain, lays tasks into sprints | `planning.py` |
+| Send to Jira | Creates tickets only for tasks without one, assigns by Jira account, links dependencies ("blocks") | `logic.py: sync_prd`, `jira_client.py` |
 
-## Modules in plain words
+## How the allocation decides (in plain words)
+Every (task, person) pair is a yes/no switch. A solver (OR-Tools CP-SAT) looks for the best settings under these rules:
+1. **Never broken:** a task has at most one owner; the owner has the matching role; nobody exceeds their available days (their sprint days × their share on this project, minus work they already carry).
+2. **Goals, in strict order:** (1) assign as much important work as possible, (2) keep the busiest person's load as small as possible, (3) use the lead's learned preferences and people's listed skills to break ties.
 
-- **schemas.py** – the shape of a Task, Developer, Assignment. Like a form every piece of data must fill in correctly.
-- **slm.py** – talks to the local AI. Asks for JSON in a fixed shape, re-asks if it gets junk (up to 2 retries).
-- **extraction.py** – (1) fixes duplicate ids / dangling dependencies / loops, (2) splits long PRDs into chunks, (3) a no-AI keyword extractor used as an offline fallback and as the baseline to beat.
-- **allocation.py** – the midterm *greedy* method: biggest task first, to the least-busy matching developer.
-- **optimizer.py** – the CP-SAT optimizer, plus the random and round-robin baselines. See "How the optimizer decides".
-- **planning.py** – dependency checks (unknown ids, loops), critical path, sprint schedule.
-- **learning.py** – turns past overrides into small "this developer likes this kind of task" bonuses.
-- **store.py** – saves everything with SQLAlchemy (SQLite file by default, PostgreSQL if `DATABASE_URL` says so).
-- **jira_client.py** – real Jira client and a fake one for offline use.
-- **pdf_reader.py** – reads PRD text from PDF / txt / md uploads.
+Because preferences only break ties, learning can never make the plan less fair. Tasks nobody on the project team can do stay unassigned, with a plain explanation, instead of being forced on the wrong person.
 
-## How the optimizer decides (CP-SAT)
-
-Every (task, developer) pair gets a yes/no switch. The solver tries combinations and keeps the best, under these rules:
-
-1. **Hard rules (never broken):** a task goes to at most one developer; only to someone with the matching role; nobody exceeds their sprint capacity.
-2. **Goals, in strict order of importance:**
-   1. assign as much (priority-weighted) work as possible,
-   2. make the busiest developer's load as small as possible (fair split),
-   3. use the lead's learned preferences to break remaining ties.
-
-The "strict order" is done with weights so large that a higher goal always beats all lower goals together.
-
-**Why this beats greedy:** greedy decides one task at a time and never looks back; CP-SAT looks at the whole puzzle. The midterm greedy rule is still kept — as the baseline.
-
-## Choices and alternatives (for the "stack justification" question)
-
+## Choices and alternatives (for "why this stack")
 | Choice | Why | Alternatives considered |
 |---|---|---|
-| FastAPI | automatic validation + docs, Python (same language as OR-Tools/AI libs) | Flask (no built-in validation), Django (heavier) |
-| Next.js / React | typed UI, quick dev loop | plain HTML (no state mgmt) |
-| OR-Tools CP-SAT | exact solver, handles capacity + priorities, free | greedy only (no guarantees), SciPy Hungarian (one-to-one only, can't give one person several tasks) |
-| Local SLM (Ollama / LM Studio) | PRDs stay on the machine | cloud LLM APIs (privacy, cost, internet) |
-| SQLAlchemy + SQLite / PostgreSQL | persistence; zero-setup in dev, real DB in Docker | in-memory (midterm; lost data on restart) |
-| Pydantic + JSON schema | guarantees machine-readable model output | free-text parsing (fragile) |
+| FastAPI + Pydantic | automatic validation and API docs; same language as OR-Tools | Flask (no validation built in), Django (heavier) |
+| Next.js / React + Tailwind | typed UI, fast development, light/dark theme via design tokens | plain HTML (no state handling) |
+| OR-Tools CP-SAT | exact solver, handles capacity and priorities | greedy only (no guarantees), Hungarian method (one task per person) |
+| Local model (Ollama / LM Studio) | requirements never leave the machine | cloud AI APIs (privacy, cost) |
+| SQLAlchemy, SQLite / PostgreSQL | zero setup in development, real database in Docker | in-memory (the midterm version lost data on restart) |
+| Signed tokens + scrypt, Fernet encryption | standard, no extra services | third-party identity provider (future: company single sign-on) |
+| dnd-kit | accessible drag and drop; every task also has a menu to move it | custom mouse code |
 
 ## Honest limitations
-
-- Effort sizes (XS–XL) and priorities come from a small model's guess.
-- Roles are three coarse buckets; there is no per-person skill model yet.
-- The extraction metric (`docs/EVALUATION.md`) is a keyword-overlap proxy, not a human rating.
-- Jira support is Jira Cloud only; status sync back from Jira is not implemented.
+- Effort sizes and priorities are a small model's guess.
+- Roles are plain labels; there is no deeper skill-level model (skills are keywords).
+- The extraction scores use keyword matching, not human judgement (`docs/EVALUATION.md`).
+- Jira Cloud only; status in Jira is not synced back.
+- Login is email and password only (see `docs/ACCESS_AND_ROLES.md` for what a launch would add).

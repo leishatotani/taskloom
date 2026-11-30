@@ -61,10 +61,12 @@ Everything here is reproducible with the scripts named in each section. Raw outp
 
 ## 4. Software quality
 
-- **63 automated tests**, line coverage about 93 % of `backend/app` (`cd backend && python -m pytest --cov=app`).
+- **68 automated backend tests**, about 89 % line coverage of `backend/app` (`cd backend && python -m pytest --cov=app`). They cover allocation, planning, extraction, login and roles, company separation, projects, Jira requests, settings encryption and uploads.
+- **Real-browser tests** (`e2e/`): a script drives Chrome through sign-up, adding people, creating a project, adding a document, extracting, auto-assigning, **drag and drop**, the task pop-up, sprint plan, project team, sending to Jira, settings, and the invite flow, then repeats as a member, a viewer, a lead and the platform admin to check what each may see and do. **46 of 46 checks passed, with no browser console errors**, against both the development setup and the Docker stack with PostgreSQL.
+- **Access control is tested, not assumed:** viewers and members are refused edit actions by the server, companies cannot read each other's data, and the last admin cannot be removed.
+- **Live Jira check (twice):** the flow was run against a real Jira site. The first run exposed a bug (dependency links in the wrong direction), which was fixed and covered by a regression test. The second run used credentials entered through Settings: the address was cleaned automatically, the token was saved encrypted and never returned, tickets were created and assigned to a real account, and sending again created nothing new.
 - CI workflow (`.github/workflows/ci.yml`) runs the backend tests and the frontend lint and build on every push.
-- **Live Jira check:** the full flow was run once against a real Jira site (PRD → tasks → allocation → approval). Four tickets were created, one assigned to a real account, and a "Blocks" link was created. Reading the tickets back from Jira exposed a bug in the link direction, which was fixed and covered by a regression test.
-- Persistence verified by restarting the server and reading the data back.
+- Persistence verified by restarting the server and reading the data back (SQLite and PostgreSQL).
 
 ## 5. Not yet evaluated
 

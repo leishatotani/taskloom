@@ -1,39 +1,45 @@
-# Viva guide — questions you should be able to answer
+# Viva guide: questions you should be able to answer
 
-Answer each in your own words. If you cannot, open the file named in brackets and read the function.
+Answer in your own words. If you can't, open the file named in brackets and read that function.
 
-## The project
-1. **What problem does it solve?** Team Leads spend time turning PRDs into tasks and balancing work; manual splits are slow and uneven.
-2. **What is a PRD / Jira / SLM?** PRD = document describing a feature. Jira = task-board tool. SLM = small language model that runs locally.
-3. **Why local?** Confidential PRDs never leave the machine. [`slm.py`]
-4. **Why human-in-the-loop?** AI makes mistakes; nothing goes to Jira until the lead approves. [`main.py: approve`]
+## The idea
+1. **What problem does it solve?** Leads spend time turning requirements into tasks and sharing them fairly; manual splits are slow, uneven and sometimes go to the wrong person.
+2. **What is a PRD / Jira / SLM?** A PRD describes a feature; Jira is a task-board tool; an SLM is a small language model that runs on your own computer.
+3. **Why local AI?** Confidential requirements never leave your machine. [`slm.py`, Settings → AI model]
+4. **Why a human in the loop?** AI makes mistakes; nothing goes to Jira until a lead sends it, and every assignment can be changed. [`logic.py: sync_prd`]
+5. **Who is it for, and why would they pay?** Team leads in companies with confidential requirements who use Jira; it removes the tedious breakdown and balancing step.
+
+## Product structure (the midterm feedback: "too simple")
+6. **What changed since midterm?** Companies (workspaces) with logins and roles; per-project teams; configurable roles; projects with several documents; a drag-and-drop board; sprint plan; safe repeatable Jira sync; PostgreSQL; an optimizer; learning from corrections; evaluation and tests. [`docs/ARCHITECTURE.md`]
+7. **Who can do what?** Admin, Lead, Member, Viewer, plus a platform admin; enforced on the server. [`docs/ACCESS_AND_ROLES.md`, `deps.py`]
+8. **How are companies kept apart?** Every record carries a workspace id and every query filters by it; a test tries to cross the boundary. [`store.py`, `test_auth_access.py`]
+9. **How are secrets protected?** Passwords: salted scrypt hash. Jira token: encrypted at rest, never returned. [`security.py`]
+10. **Why can I pick only some people for a project?** Real teams are subsets of the company; each person also has a share of their time per project. [`logic.py: project_devs`]
+11. **Why can a person get no tasks?** They have no matching tasks (role or skills), or they are not on the project. The board says "Available. No matching tasks yet."
 
 ## AI part
-5. **How do you make a small model return valid output?** JSON-schema constrained output → Pydantic validation → up to 2 repair retries → sanitizer. [`slm.py`, `extraction.py`]
-6. **What does the sanitizer fix?** duplicate ids, unknown/self dependencies, dependency loops, missing acceptance criteria.
-7. **What if the PRD is long?** It is chunked by paragraph, each chunk extracted, results merged and de-duplicated. [`split_prd`, `merge_task_lists`]
-8. **How did you choose the model?** Compared 3B–12B models plus a no-AI baseline on 12 hand-labelled PRDs. [`docs/EVALUATION.md`]
+12. **How do you get valid output from a small model?** Constrained JSON → validation → repair retries → sanitizer → role mapping. [`slm.py`, `extraction.py`]
+13. **What does the sanitizer fix?** Duplicate ids, unknown or self dependencies, dependency loops, missing acceptance criteria.
+14. **Which model and why?** Compared four local models and a no-AI baseline on 12 labelled PRDs; qwen2.5:3b had the best type accuracy and precision at 13 s per PRD. [`docs/EVALUATION.md`]
 
-## Allocation
-9. **Explain greedy.** Sort tasks (priority, size); give each to the least-loaded developer with the right role. [`allocation.py`]
-10. **Explain the optimizer.** Yes/no variable per (task, developer); hard rules: role, one owner, capacity; goals: most work assigned → smallest max load → learned preferences. [`optimizer.py`]
-11. **Why is it better?** Benchmark on 200 random scenarios: spread 11.5 vs 16.1 (greedy), no capacity violations. [`results/allocator_benchmark.csv`]
-12. **Why does it leave more tasks unassigned?** It refuses to overload people; baselines overload them silently.
-13. **What is "spread"?** Busiest person's points minus the least busy person's points.
-14. **What is a critical path?** Longest chain of dependent tasks; it sets the minimum project length regardless of team size. [`planning.py`]
+## Allocation and planning
+15. **Explain the optimizer.** Yes/no switch per (task, person); hard rules: role, one owner, capacity; goals in order: most important work assigned → smallest maximum load → learned preferences and skills. [`optimizer.py`]
+16. **Evidence it works?** 200 random scenarios: spread 11.5 vs greedy 16.1, never over capacity. [`results/allocator_benchmark.csv`]
+17. **What is the critical path?** The longest chain of dependent tasks; it sets the earliest finish whatever the team size. [`planning.py`]
+18. **What does learning do and not do?** Remembers where the lead moves similar tasks; only breaks ties so fairness is never reduced. Simulation: agreement ~33% → ~68%. [`learning.py`, `benchmark_learning.py`]
 
-## Learning from overrides
-15. **What does it learn?** Which developer the lead moves similar tasks to. Similarity = word overlap (Jaccard). [`learning.py`]
-16. **Can learning make the plan unfair?** No — preference is only the third goal, a tie-breaker. Simulation: agreement ~33% → ~68%, balance unchanged. [`scripts/benchmark_learning.py`]
-17. **Why does it stop at ~68%?** Balance outranks preference by design.
+## Jira
+19. **How does the integration work?** REST v3: Basic auth (email + API token), description in ADF, assignee by accountId, "Blocks" links. [`jira_client.py`]
+20. **What if I press Send twice?** Only tasks without a ticket are created. [`logic.py: sync_prd`, a test and a live check]
+21. **Bug story (shows rigour):** reading tickets back from the live Jira showed the dependency links were reversed; fixed and covered by a test.
 
 ## Engineering
-18. **What do the tests cover?** 60+ tests, ~93% line coverage: allocation, planning, extraction, API, Jira request shape, DB persistence. CI runs them on every push. [`backend/tests`, `.github/workflows/ci.yml`]
-19. **How does Jira integration work?** REST v3 `POST /issue` with Basic auth (email + API token), description in ADF, assignee by `accountId`, `issueLink` of type "Blocks". [`jira_client.py`]
-20. **How is data stored?** SQLAlchemy; SQLite by default, PostgreSQL via `DATABASE_URL` (Docker compose). [`store.py`]
+22. **How is it tested?** 68 backend tests (~89% coverage), a 41-check + 5-check real-browser suite across every role, CI on every push. [`backend/tests`, `e2e/`]
+23. **How is it deployed?** `docker compose up --build`: PostgreSQL, backend, frontend. [`docker-compose.yml`]
 
 ## Be ready to admit
-- Effort/priority from the model are guesses.
-- The extraction metric is a proxy; precision/recall use keyword overlap.
-- The benchmark scenarios are generated, not real teams.
-- Any pilot/impact claim must be backed by the real data you collected (see `docs/IMPACT_AND_SDG.md`).
+- Effort and priority come from a small model's guess.
+- The extraction metric is a keyword proxy; models differ by less than the run-to-run noise (~0.06).
+- Benchmarks use generated scenarios, not real teams; the learning simulation uses a perfectly consistent "lead".
+- No pilot data yet (see `docs/IMPACT_AND_SDG.md`): impact is supported by benchmarks, not by user evidence.
+- Login is basic (no single sign-on, no email delivery of invites, no rate limiting).
