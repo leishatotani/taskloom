@@ -1,59 +1,60 @@
-# Smart PRD-Based Task Planning and Allocation System
+# Smart PRD-Based Task Planning & Allocation System
 
 Turn a Product Requirements Document (PRD) into balanced, human-approved Jira tickets.
-A local Small Language Model splits a PRD into typed tasks (Frontend / Backend / DevOps),
-a workload-balancing engine assigns them across the team, a reviewer approves, and the app
-creates the tickets in Jira. By default it runs in a **self-contained demo mode**
-(mock AI + mock Jira), so it works on any laptop with no LM Studio or Jira account.
 
-## ⚠️ FIRST: restore two renamed files
-To get this project past email filters, two files were renamed to `.txt`. **Rename them
-back before running** — see **`READ-ME-FIRST.txt`**, or just run:
-```
-python restore.py
-```
-(`frontend/eslint.config.txt` → `.mjs` and `frontend/postcss.config.txt` → `.mjs`.)
+A local small language model splits a PRD into typed tasks (Frontend / Backend / DevOps).
+A constraint optimizer (OR-Tools CP-SAT) assigns them across the team respecting roles and
+capacity, a planner orders them into dependency-safe sprints, the Team Lead reviews and edits
+(the system learns from those edits), and approval creates assigned, linked Jira tickets.
 
-## Quick start (easiest — Docker)
-Requires **Docker Desktop** (running).
+## What is in the project
+| Area | What it does | Where |
+|---|---|---|
+| Task extraction | local model (Ollama / LM Studio) → validated JSON → automatic repair; long PRDs are chunked; offline rule-based fallback | `backend/app/slm.py`, `extraction.py` |
+| Allocation | CP-SAT optimizer (role, capacity, priority, balance) + greedy / round-robin / random baselines | `optimizer.py`, `allocation.py` |
+| Planning | dependency validation, critical path, sprint schedule | `planning.py` |
+| Learning | remembers the lead's overrides, uses them as tie-breakers | `learning.py` |
+| Jira | create tickets, assign by accountId, "Blocks" links | `jira_client.py` |
+| Persistence | SQLAlchemy, SQLite by default, PostgreSQL in Docker | `store.py` |
+| UI | Plan, Multiple PRDs, Team tabs; PDF upload; comparison; sprint view | `frontend/` |
+| Evidence | benchmarks, 12-PRD gold dataset, model comparison | `results/`, `backend/eval/`, `docs/EVALUATION.md` |
+
+More: `docs/ARCHITECTURE.md` (how it works), `docs/VIVA_GUIDE.md`, `docs/EVALUATION.md`, `docs/IMPACT_AND_SDG.md`, `docs/postman_collection.json`.
+
+## Quick start (Docker)
+Needs Docker Desktop running.
 ```
 docker compose up --build
 ```
-Open **http://localhost:3000** and click through: paste a PRD → **Extract tasks** →
-**Suggest allocation** → reassign anyone → **Approve**. Stop with `docker compose down`.
+Open http://localhost:3000. Starts PostgreSQL, the backend and the frontend. By default it uses the
+offline rule-based extractor and a mock Jira, so no model or Jira account is needed.
 
 ## Run without Docker
-Requires **Python 3.10** and **Node.js 20+**.
-
-**Backend** (terminal 1):
 ```
-python -m venv .venv
-.venv\Scripts\activate                 # Windows  (source .venv/bin/activate on macOS/Linux)
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r backend/requirements.txt
-set USE_MOCK_SLM=true                   # Windows cmd  ($env:USE_MOCK_SLM="true" in PowerShell; export USE_MOCK_SLM=true elsewhere)
-python -m uvicorn app.main:app --app-dir backend --port 8000
+SLM_MODE=rules python -m uvicorn app.main:app --app-dir backend --port 8000     # terminal 1
+cd frontend && npm install && npm run dev                                      # terminal 2
 ```
-**Frontend** (terminal 2):
-```
-cd frontend
-npm install
-npm run dev
-```
-Open **http://localhost:3000**.
+Open http://localhost:3000. (If `eslint.config.txt` / `postcss.config.txt` still exist, run `python restore.py`.)
 
-## Optional: real AI model and real Jira
-Copy `backend/.env.example` to `backend/.env` and fill it in:
-- **Real AI:** install LM Studio, start its local server, set `USE_MOCK_SLM=false`.
-- **Real Jira:** set `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_PROJECT_KEY`.
-
-## Run the tests
+## Use a real local model (Ollama)
 ```
-pip install -r backend/requirements.txt
-cd backend
-python -m pytest
+ollama pull llama3.2:3b
+SLM_MODE=llm LM_STUDIO_BASE_URL=http://localhost:11434/v1 LM_MODEL_ID=llama3.2:3b \
+  python -m uvicorn app.main:app --app-dir backend --port 8000
 ```
+LM Studio works the same way (`http://localhost:1234/v1`).
 
-## Project layout
-- `backend/`  — FastAPI backend: AI task extraction, allocation engine, Jira integration
-- `frontend/` — Next.js review UI
-- `docker-compose.yml` — runs both together
+## Use real Jira
+Copy `backend/.env.example` to `backend/.env` and fill `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`
+(create at id.atlassian.com → Security → API tokens), `JIRA_PROJECT_KEY`. Then use **Team → Link to
+Jira accounts** so tickets can be assigned to real people.
+
+## Tests and benchmarks
+```
+cd backend && python -m pytest --cov=app                     # 60+ tests
+python backend/scripts/benchmark_allocators.py 200            # random vs round-robin vs greedy vs CP-SAT
+python backend/scripts/benchmark_learning.py                  # does the system learn the lead's preferences?
+python backend/scripts/evaluate_extraction.py rules llama3.2:3b qwen2.5:3b   # model comparison
+```
