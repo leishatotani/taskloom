@@ -1,228 +1,125 @@
-// Typed client for the FastAPI backend (the JSON contract mirrors backend/app/schemas.py).
+// Typed client for the Taskloom API. Adds the login token and the active workspace to every call.
 
-const API = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000";
+export const API = process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000";
 
-export type DevType = "Frontend" | "Backend" | "DevOps";
+const TOKEN_KEY = "taskloom.token";
+const WS_KEY = "taskloom.workspace";
 
-export interface Developer {
-  id: string;
-  name: string;
-  role: DevType;
-  capacity_points: number;
-  jira_account_id?: string | null;
+export const session = {
+  get token() {
+    try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+  },
+  set token(v: string | null) {
+    try { if (v) localStorage.setItem(TOKEN_KEY, v); else localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ }
+  },
+  get workspace() {
+    try { return localStorage.getItem(WS_KEY); } catch { return null; }
+  },
+  set workspace(v: string | null) {
+    try { if (v) localStorage.setItem(WS_KEY, v); else localStorage.removeItem(WS_KEY); } catch { /* storage blocked */ }
+  },
+};
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
 }
 
-export interface Task {
-  id: string;
-  title: string;
-  description: string;
-  type: DevType;
-  priority: "Low" | "Medium" | "High" | "Critical";
-  estimated_effort: "XS" | "S" | "M" | "L" | "XL";
-  dependencies: string[];
-  acceptance_criteria: string[];
-  source_requirement?: string | null;
-}
-
-export interface AssignmentView {
-  task_id: string;
-  developer_id: string | null;
-  developer_name: string | null;
-}
-
-export interface DevLoad {
-  developer_id: string;
-  name: string;
-  role: DevType;
-  assigned_points: number;
-  task_count: number;
-}
-
-export interface JiraResult {
-  task_id: string;
-  key: string | null;
-  id: string | null;
-  assignee: string | null;
-  assigned_in_jira?: boolean;
-  error: string | null;
-}
-
-export interface PRDView {
-  id: number;
-  title: string;
-  approved: boolean;
-  developers: Developer[];
-  tasks: Task[];
-  assignments: AssignmentView[];
-  loads: DevLoad[];
-  stats: Record<string, number>;
-  unassigned_task_ids: string[];
-  jira: JiraResult[];
-  method?: Method;
-}
-
-export type Method = "optimal" | "greedy" | "round_robin" | "random";
-
-export interface CompareRow {
-  method: Method;
-  spread: number;
-  max_load: number;
-  stdev: number;
-  over_capacity: number;
-  unassigned: number;
-}
-
-export interface Plan {
-  dependencies: {
-    ok: boolean;
-    unknown: { task_id: string; missing: string }[];
-    self_dependencies: string[];
-    cycles: string[][];
-  };
-  critical_path: { path: string[]; points: number } | null;
-  schedule: {
-    n_sprints: number;
-    unscheduled: string[];
-    sprints: { sprint: number; points: number; tasks: { task_id: string; developer_id: string; points: number }[] }[];
-  } | null;
-}
-
-export interface PrdSummary {
-  id: number;
-  title: string;
-  n_tasks: number;
-  approved: boolean;
-}
-
-export interface PortfolioResult {
-  method: Method;
-  prd_ids: number[];
-  n_tasks: number;
-  loads: DevLoad[];
-  stats: Record<string, number>;
-  unassigned: string[];
-}
-
-async function jf<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { "Content-Type": "application/json" },
-    ...init,
-  });
+export async function api<T>(path: string, init: RequestInit & { json?: unknown; form?: FormData } = {}): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (session.token) headers.Authorization = `Bearer ${session.token}`;
+  if (session.workspace) headers["X-Workspace"] = session.workspace;
+  let body: BodyInit | undefined;
+  if (init.form) body = init.form;
+  else if (init.json !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(init.json);
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${API}${path}`, { ...init, headers: { ...headers, ...(init.headers as object) }, body });
+  } catch {
+    throw new ApiError(0, "Can't reach the server. Is the backend running?");
+  }
   if (!res.ok) {
     let detail = res.statusText;
     try {
-      const body = await res.json();
-      detail = body.detail ?? detail;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new Error(`${res.status}: ${detail}`);
+      const j = await res.json();
+      detail = typeof j.detail === "string" ? j.detail : Array.isArray(j.detail) ? j.detail.map((d: { msg: string }) => d.msg).join("; ") : detail;
+    } catch { /* not JSON */ }
+    throw new ApiError(res.status, detail);
   }
   return res.json() as Promise<T>;
 }
 
-export function createPrd(title: string, content: string): Promise<{ id: number; title: string }> {
-  return jf(`${API}/api/prds`, { method: "POST", body: JSON.stringify({ title, content }) });
+/* ---------- types ---------- */
+export type AccessRole = "viewer" | "member" | "lead" | "admin";
+export interface WorkspaceRef { workspace_id: number; workspace_name: string; role: AccessRole; suspended: boolean }
+export interface User { id: number; name: string; email: string; is_superadmin: boolean }
+export interface SessionInfo { user: User; workspaces: WorkspaceRef[]; token?: string }
+
+export interface Settings {
+  name: string; roles: string[]; days_per_point: number; sprint_days: number; my_role: AccessRole;
+  size_labels: Record<string, string>;
+  ai?: { mode: "rules" | "llm" | "mock"; base_url: string; model: string };
+  jira?: { base_url: string; email: string; project_key: string; token_set: boolean };
 }
 
-export function extract(id: number): Promise<PRDView> {
-  return jf(`${API}/api/prds/${id}/extract`, { method: "POST" });
+export interface Person {
+  id: number; name: string; email: string | null; role: string; skills: string[];
+  capacity_days: number; jira_linked: boolean; has_login: boolean;
 }
 
-export function allocate(id: number, method: Method = "optimal"): Promise<PRDView> {
-  return jf(`${API}/api/prds/${id}/allocate?method=${method}`, { method: "POST" });
+export interface ProjectSummary {
+  id: number; name: string; description: string; team_size: number; prd_count: number;
+  task_count: number; assigned_count: number; synced_count: number;
+}
+export interface ProjectDetail extends ProjectSummary {
+  team: { member_id: number; share: number; name: string; role: string }[];
+  prds: { id: number; title: string; n_tasks: number; n_assigned: number; n_synced: number; synced: boolean }[];
 }
 
-export function compare(id: number): Promise<{ methods: CompareRow[] }> {
-  return jf(`${API}/api/prds/${id}/compare`);
+export interface Card {
+  key: string; prd_id: number; prd_title: string; task_id: string; title: string; description: string;
+  acceptance_criteria: string[]; type: string; priority: string; size: string; days: number;
+  status: "todo" | "doing" | "done"; dependencies: string[]; reason: string; jira_key: string | null;
+  eligible_member_ids: string[];
+}
+export interface Column {
+  member_id: string; name: string; role: string; skills: string[]; share: number;
+  capacity_days: number; used_days: number; percent: number; tasks: Card[];
+}
+export interface Board {
+  project: { id: number; name: string };
+  members: Column[]; unassigned: Card[];
+  warnings: { kind: string; role?: string; text: string }[];
+  totals: { tasks: number; unassigned: number; prds: number; days: number };
+  insight: string | null;
 }
 
-export function getPlan(id: number): Promise<Plan> {
-  return jf(`${API}/api/prds/${id}/plan`);
+export interface PlanTask { key: string; title: string; prd_title: string; days: number; type: string; member?: string }
+export interface Plan {
+  ok: boolean; problems: unknown;
+  critical_path: { tasks: PlanTask[]; days: number } | null;
+  sprints: { sprint: number; days: number; tasks: PlanTask[] }[];
+  unscheduled: PlanTask[]; sprint_days?: number;
 }
 
-export function listPrds(): Promise<PrdSummary[]> {
-  return jf(`${API}/api/prds`);
+export interface PrdDetail {
+  id: number; project_id: number; title: string; content: string; approved: boolean;
+  tasks: { id: string; title: string; description: string; type: string; priority: string; estimated_effort: string; status: string; dependencies: string[]; acceptance_criteria: string[]; assignee_id: string | null; reason: string }[];
 }
 
-export function getPrd(id: number): Promise<PRDView> {
-  return jf(`${API}/api/prds/${id}`);
+export interface MyTask {
+  prd_id: number; task_id: string; title: string; description: string; acceptance_criteria: string[];
+  status: "todo" | "doing" | "done"; type: string; priority: string; size: string; days: number;
+  project: string; prd_title: string; jira_key: string | null;
 }
 
-export async function uploadPrd(title: string, file: File): Promise<{ id: number; title: string; chars: number }> {
-  const form = new FormData();
-  form.append("title", title);
-  form.append("file", file);
-  const res = await fetch(`${API}/api/prds/upload`, { method: "POST", body: form });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      detail = (await res.json()).detail ?? detail;
-    } catch {
-      /* non-JSON error body */
-    }
-    throw new Error(`${res.status}: ${detail}`);
-  }
-  return res.json();
+export interface AccessInfo {
+  users: { user_id: number; name: string; email: string; role: AccessRole }[];
+  invites: { token: string; email: string; role: AccessRole }[];
 }
-
-export function allocatePortfolio(prdIds: number[], method: Method): Promise<PortfolioResult> {
-  return jf(`${API}/api/portfolio/allocate`, {
-    method: "POST",
-    body: JSON.stringify({ prd_ids: prdIds, method }),
-  });
-}
-
-export function getTeam(): Promise<Developer[]> {
-  return jf(`${API}/api/team`);
-}
-
-export type DeveloperInput = { name: string; role: DevType; capacity_points: number; jira_account_id?: string | null };
-
-export function addDeveloper(d: DeveloperInput): Promise<Developer> {
-  return jf(`${API}/api/team`, { method: "POST", body: JSON.stringify(d) });
-}
-
-export function updateDeveloper(id: string, d: DeveloperInput): Promise<Developer> {
-  return jf(`${API}/api/team/${id}`, { method: "PUT", body: JSON.stringify(d) });
-}
-
-export function deleteDeveloper(id: string): Promise<{ deleted: string }> {
-  return jf(`${API}/api/team/${id}`, { method: "DELETE" });
-}
-
-export function syncTeamWithJira(): Promise<{ developer_id: string; name: string; jira_account_id: string | null; error: string | null }[]> {
-  return jf(`${API}/api/team/sync-jira`, { method: "POST" });
-}
-
-export function reassign(id: number, taskId: string, developerId: string | null): Promise<PRDView> {
-  return jf(`${API}/api/prds/${id}/assignments/${taskId}`, {
-    method: "PUT",
-    body: JSON.stringify({ developer_id: developerId }),
-  });
-}
-
-export function approve(id: number): Promise<PRDView> {
-  return jf(`${API}/api/prds/${id}/approve`, { method: "POST" });
-}
-
-export function getLearning(): Promise<{ n_overrides: number; per_developer: Record<string, number> }> {
-  return jf(`${API}/api/learning`);
-}
-
-export function resetLearning(): Promise<{ cleared: boolean }> {
-  return jf(`${API}/api/learning`, { method: "DELETE" });
-}
-
-export interface Health {
-  status: string;
-  extractor: "llm" | "rules" | "mock";
-  model: string;
-  jira_configured: boolean;
-  jira_project: string | null;
-  database: string;
-}
-
-export function getHealth(): Promise<Health> {
-  return jf(`${API}/health`);
-}
+export interface AuditEntry { id: number; user: string; action: string; detail: string; at: string }
+export interface PlatformWorkspace { id: number; name: string; suspended: boolean; created_at: string; users: number; people: number; projects: number; prds: number }

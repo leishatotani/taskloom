@@ -1,387 +1,198 @@
-"use client";
+import { ArrowRight, CalendarRange, FileText, GitBranch, KeyRound, Lock, Scale, ShieldCheck, Sparkles, UserCheck, Users, Workflow } from "lucide-react";
+import Link from "next/link";
 
-import { useState } from "react";
+import { Logo } from "@/components/Logo";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
-import { ComparePanel } from "./components/ComparePanel";
-import { HowItWorks } from "./components/HowItWorks";
-import { LearningBadge } from "./components/LearningBadge";
-import { PlanPanel } from "./components/PlanPanel";
-import { PortfolioTab } from "./components/PortfolioTab";
-import { StatusPills } from "./components/StatusPills";
-import { TeamTab } from "./components/TeamTab";
-import {
-  allocate,
-  approve,
-  createPrd,
-  DevType,
-  extract,
-  Method,
-  PRDView,
-  reassign,
-  uploadPrd,
-} from "@/lib/api";
+const STEPS = [
+  { icon: FileText, title: "Add a requirements document", text: "Paste the text or upload a PDF. No special format needed." },
+  { icon: Sparkles, title: "Get clear tasks", text: "An AI reads it and writes small, assignable tasks, each with a size, priority and what 'done' looks like." },
+  { icon: Scale, title: "Share the work fairly", text: "Tasks go only to the people you pick for this project, matched to their role and skills, within the days they have." },
+  { icon: GitBranch, title: "Approve and send to Jira", text: "You review and change anything. Only then are the tickets created, with dependencies linked." },
+];
 
-const SAMPLE_PRD = `Users must be able to create an account with email and password, log in, and stay logged in across sessions. Passwords must be stored securely (hashed). Logged-in users can view and edit a basic profile page (name, avatar). The service must ship with a CI pipeline that runs tests on every pull request, and it must be deployed with secrets kept out of source control.`;
+const FEATURES = [
+  { icon: Users, title: "You choose who's on each project", text: "Pick the 4 people who work on this project out of 40. Give each a share of their time. Work never goes to anyone else." },
+  { icon: Scale, title: "Fair by design", text: "The plan spreads work evenly, respects each person's available days, and flags clearly when the team can't cover a role." },
+  { icon: Workflow, title: "Knows what comes first", text: "If a screen needs its data service first, the plan orders them that way and shows the longest chain that sets your finish date." },
+  { icon: Lock, title: "Your documents stay with you", text: "Run the AI on your own computer or server. Requirements are never sent to an outside AI service." },
+  { icon: UserCheck, title: "Learns from your corrections", text: "Move a task to someone else and Taskloom remembers. Similar tasks are offered to them next time, never at the cost of fairness." },
+  { icon: CalendarRange, title: "Sprint plan included", text: "See what fits in each sprint, who does what, and which tasks are waiting on others." },
+];
 
-const TYPE_BADGE: Record<DevType, string> = {
-  Frontend: "bg-sky-100 text-sky-700 ring-1 ring-inset ring-sky-600/20",
-  Backend: "bg-emerald-100 text-emerald-700 ring-1 ring-inset ring-emerald-600/20",
-  DevOps: "bg-amber-100 text-amber-700 ring-1 ring-inset ring-amber-600/20",
-};
+const ROLES = [
+  { name: "Admin", text: "Connects Jira and the AI, defines roles and skills, invites people, sets who can do what.", tone: "bg-primary-soft text-primary" },
+  { name: "Lead", text: "Creates projects, picks the team, reads PRDs, assigns work and sends approved tasks to Jira.", tone: "bg-ok-soft text-ok" },
+  { name: "Member", text: "Sees their own tasks in plain words and updates their progress.", tone: "bg-warn-soft text-warn" },
+  { name: "Viewer", text: "Can look at plans and progress, and can't change anything. Ideal for stakeholders.", tone: "bg-surface-2 text-muted" },
+];
 
-const TYPE_BAR: Record<DevType, string> = {
-  Frontend: "bg-sky-500",
-  Backend: "bg-emerald-500",
-  DevOps: "bg-amber-500",
-};
-
-const PRIORITY_TEXT: Record<string, string> = {
-  Critical: "text-red-600 font-semibold",
-  High: "text-orange-600 font-medium",
-  Medium: "text-zinc-500",
-  Low: "text-zinc-400",
-};
-
-export default function Home() {
-  const [title, setTitle] = useState("User Authentication & Profiles");
-  const [prd, setPrd] = useState(SAMPLE_PRD);
-  const [view, setView] = useState<PRDView | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [tab, setTab] = useState<"plan" | "team" | "portfolio">("plan");
-  const [method, setMethod] = useState<Method>("optimal");
-  const [file, setFile] = useState<File | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const run = async (label: string, fn: () => Promise<PRDView>) => {
-    setBusy(label);
-    setError(null);
-    try {
-      setView(await fn());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const onExtract = () =>
-    run("extract", async () => {
-      const { id } = file
-        ? await uploadPrd(title || file.name, file)
-        : await createPrd(title || "Untitled PRD", prd);
-      return extract(id);
-    });
-  const onAllocate = () => view && run("allocate", () => allocate(view.id, method));
-  const onReassign = (taskId: string, devId: string) =>
-    view && run("reassign", () => reassign(view.id, taskId, devId || null));
-  const onApprove = () => view && run("approve", () => approve(view.id));
-
-  const assignmentFor = (taskId: string) => view?.assignments.find((a) => a.task_id === taskId);
-  const jiraFor = (taskId: string) => view?.jira.find((j) => j.task_id === taskId);
-  const isAllocated = !!view?.assignments.some((a) => a.developer_id);
-  const maxLoad = Math.max(1, ...(view?.loads.map((l) => l.assigned_points) ?? [1]));
-
+function BoardMock() {
+  const cols = [
+    { n: "Aria", r: "Frontend", p: 70, c: ["Orders table with filters", "Revenue chart"] },
+    { n: "Chen", r: "Backend", p: 88, c: ["Accept card payments", "Send order email", "Cart API"] },
+    { n: "Eli", r: "DevOps", p: 45, c: ["CI pipeline"] },
+  ];
   return (
-    <div className="min-h-screen w-full bg-slate-50 text-slate-900">
-      {/* Header */}
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-6xl px-6 pt-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-sm font-bold text-white">
-                PT
+    <div className="float relative">
+      <div className="absolute -inset-4 -z-10 rounded-[2rem] bg-gradient-to-tr from-primary/25 via-violet-500/10 to-cyan-400/20 blur-2xl" />
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-pop">
+        <div className="flex items-center gap-1.5 border-b border-line bg-surface-2 px-4 py-2.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-danger/70" /><span className="h-2.5 w-2.5 rounded-full bg-warn/70" /><span className="h-2.5 w-2.5 rounded-full bg-ok/70" />
+          <span className="ml-3 text-xs text-muted">Online Store Revamp · Board</span>
+        </div>
+        <div className="border-b border-line bg-primary-soft px-4 py-2 text-xs text-primary">Work is evenly spread. Nobody is booked beyond their available days.</div>
+        <div className="grid grid-cols-3 gap-3 p-4">
+          {cols.map((col) => (
+            <div key={col.n} className="rounded-xl bg-surface-2 p-2.5">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold">{col.n}</span>
+                <span className="text-[10px] text-muted">{col.r}</span>
               </div>
-              <div>
-                <h1 className="text-lg font-semibold tracking-tight">PRD Task Planner</h1>
-                <p className="text-sm text-slate-500">
-                  Turn requirements into a fair, approved sprint plan and Jira tickets.
-                </p>
+              <div className="mb-2.5 h-1.5 overflow-hidden rounded-full bg-line">
+                <div className={`h-full rounded-full ${col.p > 85 ? "bg-warn" : "bg-ok"}`} style={{ width: `${col.p}%` }} />
+              </div>
+              <div className="space-y-1.5">
+                {col.c.map((t) => (
+                  <div key={t} className="rounded-lg border border-line bg-surface px-2 py-1.5 text-[11px] leading-snug shadow-card">{t}</div>
+                ))}
               </div>
             </div>
-            <StatusPills />
-          </div>
-          <nav className="mt-4 flex gap-6 text-sm">
-            {([["plan", "Plan"], ["portfolio", "Multiple PRDs"], ["team", "Team"]] as const).map(([k, label]) => (
-              <button
-                key={k}
-                onClick={() => setTab(k)}
-                className={`border-b-2 pb-3 font-medium transition-colors ${
-                  tab === k
-                    ? "border-indigo-600 text-indigo-700"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
+          ))}
         </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl px-6 py-6 space-y-6">
-        {tab === "team" && <TeamTab />}
-        {tab === "portfolio" && <PortfolioTab />}
-        {tab === "plan" && (<>
-        {!view && <HowItWorks />}
-        {/* Step 1: PRD input */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-3 flex items-center gap-2">
-            <StepDot n={1} />
-            <h2 className="font-medium">Product Requirements Document</h2>
-          </div>
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="PRD title"
-            className="mb-3 w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-400"
-          />
-          <textarea
-            value={prd}
-            onChange={(e) => setPrd(e.target.value)}
-            rows={5}
-            placeholder="Paste the PRD text here…"
-            className="w-full resize-y rounded-lg border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-400"
-          />
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button
-              onClick={onExtract}
-              disabled={!!busy || (!prd.trim() && !file)}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
-            >
-              {busy === "extract" ? "Extracting…" : "Extract tasks"}
-            </button>
-            <label className="cursor-pointer rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-600 hover:bg-zinc-50">
-              {file ? `File: ${file.name}` : "Upload PDF / .txt / .md"}
-              <input
-                type="file"
-                accept=".pdf,.txt,.md,.markdown"
-                className="hidden"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
-            </label>
-            {file && (
-              <button onClick={() => setFile(null)} className="text-sm text-zinc-500 hover:underline">
-                clear file
-              </button>
-            )}
-            <button
-              onClick={() => setPrd(SAMPLE_PRD)}
-              disabled={!!busy}
-              className="rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-600 hover:bg-zinc-50 disabled:opacity-40"
-            >
-              Load sample
-            </button>
-          </div>
-        </section>
-
-        {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
-            <span className="ml-2 text-red-400">
-              (is the API running on http://localhost:8000?)
-            </span>
-          </div>
-        )}
-
-        {view && (
-          <>
-            {/* Step 2: actions + balance */}
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <StepDot n={2} />
-                  <h2 className="font-medium">
-                    {view.tasks.length} tasks{" "}
-                    {isAllocated ? "· allocation suggested" : "· not yet allocated"}
-                  </h2>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <select
-                    value={method}
-                    onChange={(e) => setMethod(e.target.value as Method)}
-                    disabled={!!busy}
-                    className="rounded-lg border border-zinc-300 px-2 py-2 text-sm"
-                    title="Allocation method"
-                  >
-                    <option value="optimal">CP-SAT optimizer</option>
-                    <option value="greedy">Greedy (LPT)</option>
-                    <option value="round_robin">Round-robin</option>
-                    <option value="random">Random</option>
-                  </select>
-                  <button
-                    onClick={onAllocate}
-                    disabled={!!busy}
-                    className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
-                  >
-                    {busy === "allocate" ? "Allocating…" : "Suggest allocation"}
-                  </button>
-                  <button
-                    onClick={onApprove}
-                    disabled={!!busy || !isAllocated}
-                    className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
-                  >
-                    {busy === "approve" ? "Creating…" : "Approve → Jira"}
-                  </button>
-                </div>
-              </div>
-
-              {isAllocated && (
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                  {/* Load bars */}
-                  <div>
-                    <p className="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-400">
-                      Workload balance
-                    </p>
-                    <div className="space-y-1.5">
-                      {view.loads.map((l) => (
-                        <div key={l.developer_id} className="flex items-center gap-2 text-sm">
-                          <span className="w-16 shrink-0 truncate text-zinc-600">{l.name}</span>
-                          <div className="h-4 flex-1 overflow-hidden rounded bg-zinc-100">
-                            <div
-                              className={`h-full ${TYPE_BAR[l.role]}`}
-                              style={{ width: `${(l.assigned_points / maxLoad) * 100}%` }}
-                            />
-                          </div>
-                          <span className="w-16 shrink-0 text-right tabular-nums text-zinc-500">
-                            {l.assigned_points}pt/{l.task_count}t
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                  {/* Stats */}
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-2">
-                    <Stat label="Total effort" value={`${view.stats.total_points} pts`} />
-                    <Stat label="Load spread" value={`${view.stats.spread} pts`} />
-                    <Stat label="Std dev" value={`${view.stats.stdev}`} />
-                    <Stat
-                      label="Unassigned"
-                      value={`${view.unassigned_task_ids.length}`}
-                      warn={view.unassigned_task_ids.length > 0}
-                    />
-                  </div>
-                </div>
-              )}
-            </section>
-
-            {/* Step 3: task table */}
-            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <table className="w-full text-sm">
-                <thead className="bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-400">
-                  <tr>
-                    <th className="px-4 py-3 font-medium">ID</th>
-                    <th className="px-4 py-3 font-medium">Type</th>
-                    <th className="px-4 py-3 font-medium">Pri</th>
-                    <th className="px-4 py-3 font-medium">Eff</th>
-                    <th className="px-4 py-3 font-medium">Task</th>
-                    <th className="px-4 py-3 font-medium">Assignee</th>
-                    <th className="px-4 py-3 font-medium">Jira</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100">
-                  {view.tasks.map((t) => {
-                    const a = assignmentFor(t.id);
-                    const j = jiraFor(t.id);
-                    const eligible = view.developers.filter((d) => d.role === t.type);
-                    return (
-                      <tr key={t.id} className="hover:bg-zinc-50">
-                        <td className="px-4 py-3 font-mono text-xs text-zinc-500">{t.id}</td>
-                        <td className="px-4 py-3">
-                          <span className={`rounded px-2 py-0.5 text-xs font-medium ${TYPE_BADGE[t.type]}`}>
-                            {t.type}
-                          </span>
-                        </td>
-                        <td className={`px-4 py-3 text-xs ${PRIORITY_TEXT[t.priority] ?? ""}`}>
-                          {t.priority}
-                        </td>
-                        <td className="px-4 py-3 text-xs text-zinc-500">{t.estimated_effort}</td>
-                        <td className="px-4 py-3">
-                          <div className="font-medium text-zinc-800">{t.title}</div>
-                          {t.dependencies.length > 0 && (
-                            <div className="text-xs text-zinc-400">needs: {t.dependencies.join(", ")}</div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <select
-                            value={a?.developer_id ?? ""}
-                            onChange={(e) => onReassign(t.id, e.target.value)}
-                            disabled={!!busy}
-                            className={`rounded-md border px-2 py-1 text-sm outline-none ${
-                              a?.developer_id
-                                ? "border-zinc-300"
-                                : "border-red-300 bg-red-50 text-red-600"
-                            }`}
-                          >
-                            <option value="">— unassigned —</option>
-                            {eligible.map((d) => (
-                              <option key={d.id} value={d.id}>
-                                {d.name}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="px-4 py-3">
-                          {j?.key ? (
-                            <span className="rounded bg-indigo-50 px-2 py-0.5 font-mono text-xs text-indigo-700">
-                              {j.key}
-                              {j.assigned_in_jira ? " ✓" : ""}
-                            </span>
-                          ) : j?.error ? (
-                            <span className="text-xs text-red-500" title={j.error}>
-                              failed
-                            </span>
-                          ) : (
-                            <span className="text-xs text-zinc-300">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </section>
-
-            {view.approved && (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-                ✓ Approved — {view.jira.filter((j) => j.key).length} Jira issue(s) created.
-              </div>
-            )}
-
-            {isAllocated && (
-              <>
-                <LearningBadge refreshKey={JSON.stringify(view.assignments)} />
-                <PlanPanel
-                  prdId={view.id}
-                  tasks={view.tasks}
-                  developers={view.developers}
-                  refreshKey={JSON.stringify(view.assignments)}
-                />
-                <ComparePanel prdId={view.id} />
-              </>
-            )}
-          </>
-        )}
-        </>)}
-      </main>
+      </div>
     </div>
   );
 }
 
-function StepDot({ n }: { n: number }) {
+export default function Landing() {
   return (
-    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs font-semibold text-white">
-      {n}
-    </span>
-  );
-}
+    <div className="bg-bg">
+      <header className="sticky top-0 z-40 border-b border-line/70 bg-bg/80 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5">
+          <Logo />
+          <nav className="hidden items-center gap-7 text-sm text-muted md:flex">
+            <a href="#how" className="hover:text-fg">How it works</a>
+            <a href="#features" className="hover:text-fg">Features</a>
+            <a href="#roles" className="hover:text-fg">Roles & access</a>
+            <a href="#privacy" className="hover:text-fg">Privacy</a>
+          </nav>
+          <div className="flex items-center gap-2">
+            <ThemeToggle />
+            <Link href="/login" className="hidden h-9 items-center rounded-lg px-3 text-sm font-medium text-muted hover:text-fg sm:inline-flex">Sign in</Link>
+            <Link href="/signup" className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-fg hover:bg-primary-hover">Get started</Link>
+          </div>
+        </div>
+      </header>
 
-function Stat({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
-  return (
-    <div className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2">
-      <div className="text-xs text-zinc-400">{label}</div>
-      <div className={`text-lg font-semibold tabular-nums ${warn ? "text-red-600" : "text-zinc-800"}`}>
-        {value}
-      </div>
+      <main>
+        {/* Hero */}
+        <section className="mx-auto grid max-w-6xl items-center gap-12 px-5 pb-20 pt-16 lg:grid-cols-[1.05fr_1fr] lg:pt-24">
+          <div className="fade-up">
+            <span className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-muted shadow-card">
+              <ShieldCheck size={14} className="text-ok" /> Runs on an AI model you control
+            </span>
+            <h1 className="mt-5 text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl lg:text-[3.4rem]">
+              From requirements to a <span className="bg-gradient-to-r from-primary to-violet-500 bg-clip-text text-transparent">fair plan</span>, in minutes.
+            </h1>
+            <p className="mt-5 max-w-xl text-lg leading-relaxed text-muted">
+              Taskloom reads your product requirements, breaks them into tasks, shares the work fairly across the people you choose, and creates the Jira tickets once you approve.
+            </p>
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <Link href="/signup" className="inline-flex h-12 items-center gap-2 rounded-xl bg-primary px-6 text-[15px] font-medium text-primary-fg shadow-pop transition-colors hover:bg-primary-hover">
+                Create your workspace <ArrowRight size={17} />
+              </Link>
+              <a href="#how" className="inline-flex h-12 items-center rounded-xl border border-line bg-surface px-6 text-[15px] font-medium hover:bg-surface-2">See how it works</a>
+            </div>
+            <p className="mt-4 text-sm text-muted">Nothing reaches Jira until a person approves it.</p>
+          </div>
+          <BoardMock />
+        </section>
+
+        {/* How it works */}
+        <section id="how" className="border-y border-line bg-surface/60 py-20">
+          <div className="mx-auto max-w-6xl px-5">
+            <h2 className="text-3xl font-semibold tracking-tight">Four steps, one screen at a time</h2>
+            <p className="mt-2 max-w-2xl text-muted">The tedious part of planning is done for you. The decisions stay with you.</p>
+            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {STEPS.map((s, i) => (
+                <div key={s.title} className="relative rounded-2xl border border-line bg-surface p-5 shadow-card">
+                  <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl bg-primary-soft text-primary"><s.icon size={20} /></div>
+                  <span className="absolute right-5 top-5 text-3xl font-semibold text-line">{i + 1}</span>
+                  <h3 className="font-semibold">{s.title}</h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-muted">{s.text}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Features */}
+        <section id="features" className="mx-auto max-w-6xl px-5 py-20">
+          <h2 className="text-3xl font-semibold tracking-tight">Built around how leads really plan</h2>
+          <div className="mt-10 grid gap-x-8 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map((f) => (
+              <div key={f.title}>
+                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-primary-soft text-primary"><f.icon size={20} /></div>
+                <h3 className="font-semibold">{f.title}</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted">{f.text}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Roles */}
+        <section id="roles" className="border-y border-line bg-surface/60 py-20">
+          <div className="mx-auto max-w-6xl px-5">
+            <h2 className="text-3xl font-semibold tracking-tight">The right access for everyone</h2>
+            <p className="mt-2 max-w-2xl text-muted">Each company gets its own private workspace. Inside it, four roles keep people to what they need.</p>
+            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {ROLES.map((r) => (
+                <div key={r.name} className="rounded-2xl border border-line bg-surface p-5 shadow-card">
+                  <span className={`inline-block rounded-md px-2 py-0.5 text-xs font-semibold ${r.tone}`}>{r.name}</span>
+                  <p className="mt-3 text-sm leading-relaxed text-muted">{r.text}</p>
+                </div>
+              ))}
+            </div>
+            <p className="mt-6 flex items-center gap-2 text-sm text-muted"><KeyRound size={15} /> A separate platform administrator manages workspaces for the whole service.</p>
+          </div>
+        </section>
+
+        {/* Privacy */}
+        <section id="privacy" className="mx-auto max-w-6xl px-5 py-20">
+          <div className="grid items-center gap-10 lg:grid-cols-2">
+            <div>
+              <h2 className="text-3xl font-semibold tracking-tight">Your requirements are confidential. We treat them that way.</h2>
+              <p className="mt-3 leading-relaxed text-muted">Product documents often hold plans you can't share. Taskloom is designed so they don't have to leave your hands.</p>
+            </div>
+            <ul className="space-y-3">
+              {["The AI runs on your own computer or server, not on an outside cloud service.", "Jira access keys are stored encrypted and never shown again after saving.", "Every company's data is kept strictly separate from every other's.", "A record shows who changed what, and when."].map((t) => (
+                <li key={t} className="flex gap-3 rounded-xl border border-line bg-surface p-4 text-sm shadow-card">
+                  <ShieldCheck size={18} className="mt-0.5 shrink-0 text-ok" />{t}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
+        {/* CTA */}
+        <section className="px-5 pb-20">
+          <div className="mx-auto max-w-6xl overflow-hidden rounded-3xl bg-gradient-to-br from-primary to-violet-600 px-8 py-14 text-center text-white shadow-pop">
+            <h2 className="text-3xl font-semibold tracking-tight">Plan your next project in minutes</h2>
+            <p className="mx-auto mt-3 max-w-xl text-white/80">Create a workspace, add your people, drop in a requirements document, and see the plan.</p>
+            <Link href="/signup" className="mt-7 inline-flex h-12 items-center gap-2 rounded-xl bg-white px-6 text-[15px] font-medium text-primary hover:bg-white/90">
+              Create your workspace <ArrowRight size={17} />
+            </Link>
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-line py-8">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 text-sm text-muted">
+          <Logo size={24} />
+          <span>Taskloom, a Design Project (Minor) at UGDX School of Technology.</span>
+        </div>
+      </footer>
     </div>
   );
 }

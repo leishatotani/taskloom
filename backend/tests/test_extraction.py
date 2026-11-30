@@ -64,3 +64,4 @@ def test_rule_based_titles_start_with_the_action():
     titles = [t.title for t in tasks]
     assert any(t.startswith("Reset their password") for t in titles)
     assert not any(t.lower().startswith(("be ", "the ")) for t in titles)
+    assert any(t.startswith("Deployed") or "deployed" in t.lower() for t in titles)

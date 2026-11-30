@@ -1,19 +1,109 @@
 @import "tailwindcss";
 
-@theme inline {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------- Design tokens: one set of names, two themes ---------- */
+:root {
+  --bg: #f6f7fb;
+  --surface: #ffffff;
+  --surface-2: #f0f2f8;
+  --line: #e3e6ee;
+  --fg: #0d1117;
+  --muted: #5d6679;
+  --primary: #5453e8;
+  --primary-hover: #4544d2;
+  --primary-fg: #ffffff;
+  --primary-soft: #ecebff;
+  --ok: #0f9d63;
+  --ok-soft: #e3f6ec;
+  --warn: #b86e00;
+  --warn-soft: #fff1d6;
+  --danger: #d92d20;
+  --danger-soft: #fde8e6;
+  --chip-l: 34%;
+  --shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 1px 3px rgb(16 24 40 / 0.06);
+  --shadow-lg: 0 12px 32px -8px rgb(16 24 40 / 0.18);
+  color-scheme: light;
 }
 
-/* One consistent light theme (the UI is designed for light; dark mode used to leave a black area). */
-:root {
-  color-scheme: light;
+.dark {
+  --bg: #0a0c12;
+  --surface: #11141d;
+  --surface-2: #181c28;
+  --line: #262b3b;
+  --fg: #eef0f6;
+  --muted: #98a1b5;
+  --primary: #8b8bff;
+  --primary-hover: #a1a1ff;
+  --primary-fg: #0a0c12;
+  --primary-soft: #1c1f3d;
+  --ok: #3ddc97;
+  --ok-soft: #10281f;
+  --warn: #ffb648;
+  --warn-soft: #2d2210;
+  --danger: #ff7a70;
+  --danger-soft: #331816;
+  --chip-l: 74%;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 16px 40px -8px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-fg: var(--primary-fg);
+  --color-primary-soft: var(--primary-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Inter", Roboto, Helvetica, Arial, sans-serif;
+  --shadow-card: var(--shadow);
+  --shadow-pop: var(--shadow-lg);
 }
 
 html,
 body {
   min-height: 100%;
-  background: #f8fafc;
-  color: #0f172a;
+  background: var(--bg);
+  color: var(--fg);
   font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  border-color: var(--line);
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--primary-soft);
+}
+
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+.fade-up { animation: fade-up 0.5s ease both; }
+.float { animation: float 6s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fade-up, .float { animation: none; }
 }

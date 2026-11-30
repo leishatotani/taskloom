@@ -109,13 +109,27 @@ _HIGH = r"\b(must|critical|secur\w*|password|payment|encrypt\w*|legal|compliance
 _BIG = r"\b(integrat\w*|real-time|realtime|payment|search|recommend\w*|migrat\w*|multi-?\w*|analytics|report\w*|workflow)\b"
 
 
+_GENERIC_SUBJECT = re.compile(
+    r"^(?:the\s+|a\s+|an\s+)?(?:users?|shoppers?|customers?|managers?|patients?|employees?|admins?|doctors?|"
+    r"people|team|system|service|app|site|platform|product|application|it)$", re.I)
+_MODAL = re.compile(r"^(?P<subj>.+?)\s+(?:must|should|shall|will|can|needs? to|has to)\b(?:\s+be\s+able\s+to|\s+be)?\s+(?P<rest>.+)$", re.I)
+
+
 def _clean_title(sentence: str) -> str:
-    # drop phrases like "must be able to", "should", "needs to" so the title starts with the action
-    s = re.sub(r"\b(?:must|should|shall|will|can|needs? to|has to)\b(?:\s+be\s+able\s+to|\s+be)?", "", sentence, flags=re.I)
-    s = re.sub(r"\b(?:be able to|able to|ability to)\b", "", s, flags=re.I)
+    """Turn 'The orders page should display all orders' into 'Orders page: display all orders'."""
+    s = re.sub(r"\s+", " ", sentence).strip(" ,.;:-")
+    m = _MODAL.match(s)
+    if m:
+        subj = re.sub(r"^(?:the|a|an)\s+", "", m.group("subj").strip(), flags=re.I)
+        rest = re.sub(r"^(?:be able to|able to)\s+", "", m.group("rest").strip(), flags=re.I)
+        rest = rest[:1].lower() + rest[1:]
+        if _GENERIC_SUBJECT.match(subj) or len(subj.split()) > 4:
+            title = rest[:1].upper() + rest[1:]
+        else:
+            title = f"{subj[:1].upper() + subj[1:]}: {rest}"
+        return title[:120]
     s = re.sub(_REQ, "", s, flags=re.I)
     s = re.sub(r"\s+", " ", s).strip(" ,.;:-")
-    s = re.sub(r"^(?:(?:the|a|an)\s+)?(users?|shoppers?|customers?|managers?|patients?|employees?|the system|the app|the service|the site|the platform|admins?|doctors?)\s+", "", s, flags=re.I).strip()
     return (s[:1].upper() + s[1:])[:120] or sentence[:120]
 
 

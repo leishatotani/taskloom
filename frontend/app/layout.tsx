@@ -1,15 +1,26 @@
 import type { Metadata } from "next";
+import { ThemeProvider } from "next-themes";
+import { Toaster } from "sonner";
+
+import { AuthProvider } from "@/lib/auth";
+
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "PRD Task Planner",
-  description: "Smart PRD-Based Task Planning and Allocation System",
+  title: "Taskloom: from requirements to a fair plan",
+  description:
+    "Taskloom turns product requirements into tasks, shares them fairly across the people you choose, and creates the Jira tickets once you approve.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="h-full antialiased">
-      <body className="min-h-screen flex flex-col bg-slate-50 text-slate-900">{children}</body>
+    <html lang="en" suppressHydrationWarning>
+      <body className="min-h-screen bg-bg text-fg antialiased">
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
+          <AuthProvider>{children}</AuthProvider>
+          <Toaster position="bottom-right" richColors closeButton />
+        </ThemeProvider>
+      </body>
     </html>
   );
 }

@@ -42,7 +42,7 @@ def score_prd(tasks, gold):
     for g in gold:
         matches = [t for t in tasks if all(k in text_of(t) for k in g["must"])]
         found += bool(matches)
-        typed += any(t.type.value == g["type"] for t in matches)
+        typed += any(t.type == g["type"] for t in matches)
     relevant = sum(any(all(k in text_of(t) for k in g["must"]) for g in gold) for t in tasks)
     return found, typed, relevant
 
