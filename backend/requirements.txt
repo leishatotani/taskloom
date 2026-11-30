@@ -38,4 +38,5 @@ pymupdf                     # read PRDs delivered as PDF
 # --- Dev & test ---
 pytest
 pytest-asyncio
+pytest-cov
 ruff                        # lint + format

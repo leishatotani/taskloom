@@ -1,7 +1,4 @@
-# Runtime subset for the container image — only what the app imports at runtime.
-# The full dev set (OR-Tools/SciPy optimizer, SQLAlchemy/Alembic, PyMuPDF, test tools)
-# lives in requirements.txt; none of it is imported by the running app yet, so the
-# image stays small and builds fast.
+# Runtime dependencies for the container image (everything the running app imports).
 fastapi
 uvicorn[standard]
 python-multipart
@@ -10,3 +7,7 @@ pydantic-settings
 httpx
 truststore
 openai>=1.50,<2
+sqlalchemy
+psycopg2-binary
+ortools
+pymupdf

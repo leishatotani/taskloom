@@ -1,26 +1,46 @@
 # Smart PRD-Based Task Planning & Allocation — one-command demo.
 #   docker compose up --build      then open http://localhost:3000
 #
-# Default = fully self-contained offline demo (mock SLM + mock Jira): no LM Studio,
-# no Jira, no network needed. The whole 7-step flow works from mock data.
+# Services: PostgreSQL (data), backend (FastAPI), frontend (Next.js).
+# Default extraction = offline rule-based extractor, so no AI model or Jira is needed.
+# To use a real local model via Ollama on the host:  SLM_MODE=llm  and the two LM_* lines below.
 
 services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: prd_planner
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d prd_planner"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   backend:
     build: ./backend
     ports:
       - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
     environment:
-      USE_MOCK_SLM: "true"            # self-contained demo — set "false" to use a real LM Studio
-      # --- Optional: real local LM Studio on the host ---
-      # LM_STUDIO_BASE_URL: "http://host.docker.internal:1234/v1"
-      # LM_MODEL_ID: "phi-4-mini-instruct"
-      # --- Optional: real Jira write-back (see docs/setup-docker.md re: corporate CA) ---
+      DATABASE_URL: "postgresql+psycopg2://postgres:postgres@db:5432/prd_planner"
+      SLM_MODE: "rules"                 # rules | mock | llm
+      # --- Optional: real local model on the host (Ollama) ---
+      # SLM_MODE: "llm"
+      # LM_STUDIO_BASE_URL: "http://host.docker.internal:11434/v1"
+      # LM_MODEL_ID: "llama3.2:3b"
+      # --- Optional: real Jira write-back ---
       # JIRA_BASE_URL: "https://designprojectminor.atlassian.net"
       # JIRA_EMAIL: "you@example.com"
       # JIRA_API_TOKEN: "<token>"
       # JIRA_PROJECT_KEY: "SCRUM"
     extra_hosts:
-      - "host.docker.internal:host-gateway"   # lets the container reach a host LM Studio
+      - "host.docker.internal:host-gateway"
 
   frontend:
     build: ./frontend
@@ -28,3 +48,6 @@ services:
       - "3000:3000"
     depends_on:
       - backend
+
+volumes:
+  pgdata:
