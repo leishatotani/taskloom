@@ -29,3 +29,6 @@ Thumbs.db
 # --- Data / scratch ---
 *.sqlite3
 *.db
+
+# local database
+backend/data/

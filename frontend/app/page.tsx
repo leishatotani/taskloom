@@ -2,14 +2,20 @@
 
 import { useState } from "react";
 
+import { ComparePanel } from "./components/ComparePanel";
+import { PlanPanel } from "./components/PlanPanel";
+import { PortfolioTab } from "./components/PortfolioTab";
+import { TeamTab } from "./components/TeamTab";
 import {
   allocate,
   approve,
   createPrd,
   DevType,
   extract,
+  Method,
   PRDView,
   reassign,
+  uploadPrd,
 } from "@/lib/api";
 
 const SAMPLE_PRD = `Users must be able to create an account with email and password, log in, and stay logged in across sessions. Passwords must be stored securely (hashed). Logged-in users can view and edit a basic profile page (name, avatar). The service must ship with a CI pipeline that runs tests on every pull request, and it must be deployed with secrets kept out of source control.`;
@@ -38,6 +44,9 @@ export default function Home() {
   const [prd, setPrd] = useState(SAMPLE_PRD);
   const [view, setView] = useState<PRDView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [tab, setTab] = useState<"plan" | "team" | "portfolio">("plan");
+  const [method, setMethod] = useState<Method>("optimal");
+  const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const run = async (label: string, fn: () => Promise<PRDView>) => {
@@ -54,10 +63,12 @@ export default function Home() {
 
   const onExtract = () =>
     run("extract", async () => {
-      const { id } = await createPrd(title || "Untitled PRD", prd);
+      const { id } = file
+        ? await uploadPrd(title || file.name, file)
+        : await createPrd(title || "Untitled PRD", prd);
       return extract(id);
     });
-  const onAllocate = () => view && run("allocate", () => allocate(view.id));
+  const onAllocate = () => view && run("allocate", () => allocate(view.id, method));
   const onReassign = (taskId: string, devId: string) =>
     view && run("reassign", () => reassign(view.id, taskId, devId || null));
   const onApprove = () => view && run("approve", () => approve(view.id));
@@ -78,10 +89,24 @@ export default function Home() {
           <p className="text-sm text-zinc-500">
             PRD → tasks (SLM) → workload-balanced allocation → review → Jira
           </p>
+          <nav className="mt-3 flex gap-1 text-sm">
+            {([["plan", "Plan"], ["portfolio", "Multiple PRDs"], ["team", "Team"]] as const).map(([k, label]) => (
+              <button
+                key={k}
+                onClick={() => setTab(k)}
+                className={`rounded-md px-3 py-1.5 ${tab === k ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-6 py-6 space-y-6">
+        {tab === "team" && <TeamTab />}
+        {tab === "portfolio" && <PortfolioTab />}
+        {tab === "plan" && (<>
         {/* Step 1: PRD input */}
         <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
           <div className="mb-3 flex items-center gap-2">
@@ -104,11 +129,25 @@ export default function Home() {
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button
               onClick={onExtract}
-              disabled={!!busy || !prd.trim()}
+              disabled={!!busy || (!prd.trim() && !file)}
               className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-40"
             >
               {busy === "extract" ? "Extracting…" : "Extract tasks"}
             </button>
+            <label className="cursor-pointer rounded-lg border border-zinc-300 px-3 py-2 text-sm text-zinc-600 hover:bg-zinc-50">
+              {file ? `File: ${file.name}` : "Upload PDF / .txt / .md"}
+              <input
+                type="file"
+                accept=".pdf,.txt,.md,.markdown"
+                className="hidden"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              />
+            </label>
+            {file && (
+              <button onClick={() => setFile(null)} className="text-sm text-zinc-500 hover:underline">
+                clear file
+              </button>
+            )}
             <button
               onClick={() => setPrd(SAMPLE_PRD)}
               disabled={!!busy}
@@ -141,6 +180,18 @@ export default function Home() {
                   </h2>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={method}
+                    onChange={(e) => setMethod(e.target.value as Method)}
+                    disabled={!!busy}
+                    className="rounded-lg border border-zinc-300 px-2 py-2 text-sm"
+                    title="Allocation method"
+                  >
+                    <option value="optimal">CP-SAT optimizer</option>
+                    <option value="greedy">Greedy (LPT)</option>
+                    <option value="round_robin">Round-robin</option>
+                    <option value="random">Random</option>
+                  </select>
                   <button
                     onClick={onAllocate}
                     disabled={!!busy}
@@ -257,6 +308,7 @@ export default function Home() {
                           {j?.key ? (
                             <span className="rounded bg-indigo-50 px-2 py-0.5 font-mono text-xs text-indigo-700">
                               {j.key}
+                              {j.assigned_in_jira ? " ✓" : ""}
                             </span>
                           ) : j?.error ? (
                             <span className="text-xs text-red-500" title={j.error}>
@@ -278,8 +330,21 @@ export default function Home() {
                 ✓ Approved — {view.jira.filter((j) => j.key).length} Jira issue(s) created.
               </div>
             )}
+
+            {isAllocated && (
+              <>
+                <PlanPanel
+                  prdId={view.id}
+                  tasks={view.tasks}
+                  developers={view.developers}
+                  refreshKey={JSON.stringify(view.assignments)}
+                />
+                <ComparePanel prdId={view.id} />
+              </>
+            )}
           </>
         )}
+        </>)}
       </main>
     </div>
   );
