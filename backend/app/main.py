@@ -144,6 +144,9 @@ def health() -> dict:
         "version": settings.version,
         "lm_studio": settings.lm_studio_base_url,
         "use_mock_slm": settings.use_mock_slm,
+        "extractor": settings.slm_mode or ("mock" if settings.use_mock_slm else "llm"),
+        "model": settings.lm_model_id,
+        "jira_project": settings.jira_project_key if (settings.jira_base_url and settings.jira_api_token) else None,
         "jira_configured": bool(settings.jira_base_url and settings.jira_api_token),
         "database": store.engine.dialect.name,
     }

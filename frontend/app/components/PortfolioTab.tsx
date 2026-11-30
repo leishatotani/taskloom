@@ -28,7 +28,7 @@ export function PortfolioTab() {
   };
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <h2 className="mb-1 font-medium">Allocate several PRDs together</h2>
       <p className="mb-3 text-sm text-zinc-500">
         Pick PRDs that already have extracted tasks. The whole team is balanced across all of them at once.
@@ -52,7 +52,7 @@ export function PortfolioTab() {
           <option value="random">Random</option>
         </select>
         <button onClick={run} disabled={picked.length < 1}
-          className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-40">
+          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-40">
           Allocate {picked.length || ""} PRD{picked.length === 1 ? "" : "s"}
         </button>
       </div>

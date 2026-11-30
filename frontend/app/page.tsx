@@ -3,9 +3,11 @@
 import { useState } from "react";
 
 import { ComparePanel } from "./components/ComparePanel";
+import { HowItWorks } from "./components/HowItWorks";
 import { LearningBadge } from "./components/LearningBadge";
 import { PlanPanel } from "./components/PlanPanel";
 import { PortfolioTab } from "./components/PortfolioTab";
+import { StatusPills } from "./components/StatusPills";
 import { TeamTab } from "./components/TeamTab";
 import {
   allocate,
@@ -80,22 +82,34 @@ export default function Home() {
   const maxLoad = Math.max(1, ...(view?.loads.map((l) => l.assigned_points) ?? [1]));
 
   return (
-    <div className="min-h-full w-full bg-zinc-50 text-zinc-900">
+    <div className="min-h-screen w-full bg-slate-50 text-slate-900">
       {/* Header */}
-      <header className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto max-w-6xl px-6 py-4">
-          <h1 className="text-lg font-semibold tracking-tight">
-            Smart PRD-Based Task Planning &amp; Allocation
-          </h1>
-          <p className="text-sm text-zinc-500">
-            PRD → tasks (SLM) → workload-balanced allocation → review → Jira
-          </p>
-          <nav className="mt-3 flex gap-1 text-sm">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto max-w-6xl px-6 pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-sm font-bold text-white">
+                PT
+              </div>
+              <div>
+                <h1 className="text-lg font-semibold tracking-tight">PRD Task Planner</h1>
+                <p className="text-sm text-slate-500">
+                  Turn requirements into a fair, approved sprint plan and Jira tickets.
+                </p>
+              </div>
+            </div>
+            <StatusPills />
+          </div>
+          <nav className="mt-4 flex gap-6 text-sm">
             {([["plan", "Plan"], ["portfolio", "Multiple PRDs"], ["team", "Team"]] as const).map(([k, label]) => (
               <button
                 key={k}
                 onClick={() => setTab(k)}
-                className={`rounded-md px-3 py-1.5 ${tab === k ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"}`}
+                className={`border-b-2 pb-3 font-medium transition-colors ${
+                  tab === k
+                    ? "border-indigo-600 text-indigo-700"
+                    : "border-transparent text-slate-500 hover:text-slate-800"
+                }`}
               >
                 {label}
               </button>
@@ -108,8 +122,9 @@ export default function Home() {
         {tab === "team" && <TeamTab />}
         {tab === "portfolio" && <PortfolioTab />}
         {tab === "plan" && (<>
+        {!view && <HowItWorks />}
         {/* Step 1: PRD input */}
-        <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-3 flex items-center gap-2">
             <StepDot n={1} />
             <h2 className="font-medium">Product Requirements Document</h2>
@@ -131,7 +146,7 @@ export default function Home() {
             <button
               onClick={onExtract}
               disabled={!!busy || (!prd.trim() && !file)}
-              className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-40"
+              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
             >
               {busy === "extract" ? "Extracting…" : "Extract tasks"}
             </button>
@@ -171,7 +186,7 @@ export default function Home() {
         {view && (
           <>
             {/* Step 2: actions + balance */}
-            <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <StepDot n={2} />
@@ -196,7 +211,7 @@ export default function Home() {
                   <button
                     onClick={onAllocate}
                     disabled={!!busy}
-                    className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-40"
+                    className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
                   >
                     {busy === "allocate" ? "Allocating…" : "Suggest allocation"}
                   </button>
@@ -250,7 +265,7 @@ export default function Home() {
             </section>
 
             {/* Step 3: task table */}
-            <section className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
+            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <table className="w-full text-sm">
                 <thead className="bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-400">
                   <tr>
@@ -354,7 +369,7 @@ export default function Home() {
 
 function StepDot({ n }: { n: number }) {
   return (
-    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900 text-xs font-semibold text-white">
+    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-xs font-semibold text-white">
       {n}
     </span>
   );

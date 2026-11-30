@@ -213,3 +213,16 @@ export function getLearning(): Promise<{ n_overrides: number; per_developer: Rec
 export function resetLearning(): Promise<{ cleared: boolean }> {
   return jf(`${API}/api/learning`, { method: "DELETE" });
 }
+
+export interface Health {
+  status: string;
+  extractor: "llm" | "rules" | "mock";
+  model: string;
+  jira_configured: boolean;
+  jira_project: string | null;
+  database: string;
+}
+
+export function getHealth(): Promise<Health> {
+  return jf(`${API}/health`);
+}

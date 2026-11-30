@@ -35,7 +35,7 @@ export function TeamTab() {
   };
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="font-medium">Team &amp; capacity</h2>
         <button
@@ -119,7 +119,7 @@ export function TeamTab() {
         </select>
         <input type="number" min={0} value={cap} onChange={(e) => setCap(Number(e.target.value))}
           className="w-20 rounded-lg border border-zinc-300 px-2 py-2 text-sm" />
-        <button className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700">Add</button>
+        <button className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Add</button>
       </form>
     </section>
   );

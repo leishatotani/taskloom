@@ -27,7 +27,7 @@ export function ComparePanel({ prdId }: { prdId: number }) {
   const best = rows ? Math.min(...rows.map((r) => r.spread)) : 0;
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="font-medium">Compare allocation methods</h2>
         <button onClick={load} className="rounded-lg border border-zinc-300 px-3 py-1.5 text-sm hover:bg-zinc-50">

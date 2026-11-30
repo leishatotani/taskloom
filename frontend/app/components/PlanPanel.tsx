@@ -24,7 +24,7 @@ export function PlanPanel({
   const dev = (id: string) => developers.find((d) => d.id === id)?.name ?? id;
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <h2 className="mb-3 font-medium">Sprint plan &amp; critical path</h2>
       {err && <p className="text-sm text-red-600">{err}</p>}
       {plan && !plan.dependencies.ok && (
