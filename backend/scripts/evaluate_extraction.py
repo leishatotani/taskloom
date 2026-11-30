@@ -49,22 +49,24 @@ def score_prd(tasks, gold):
 
 def run_model(name: str, data: list[dict]) -> dict:
     client = make_client(name)
+    calls = {"n": 0}  # model calls for the current PRD (reset each iteration)
+    if name != "rules":
+        original = client._complete
+
+        def counting(messages):
+            calls["n"] += 1
+            return original(messages)
+
+        client._complete = counting  # wrap ONCE, outside the loop
     rows = []
     for item in data:
         t0 = time.perf_counter()
-        calls = {"n": 0}
+        calls["n"] = 0
         status, repairs, tasks = "ok", 0, []
         try:
             if name == "rules":
                 tasks = client.extract_tasks(item["prd"]).tasks
             else:
-                orig = client._complete
-
-                def counting(messages, _o=orig):
-                    calls["n"] += 1
-                    return _o(messages)
-
-                client._complete = counting
                 raw: TaskList = client._extract_chunk(item["prd"], max_retries=2)
                 tasks, notes = sanitize_tasks(raw.tasks)
                 repairs = len(notes)
