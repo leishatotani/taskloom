@@ -25,6 +25,7 @@ openai>=1.50,<2             # points at http://localhost:1234/v1; pin to 1.x Cha
 
 # --- HTTP client (Jira Cloud REST v3) ---
 httpx
+cryptography                # encrypt stored Jira tokens
 truststore                  # trust the OS cert store (needed behind corporate TLS-inspecting proxies)
 
 # --- Allocation / optimization engine ---

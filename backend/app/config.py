@@ -50,5 +50,10 @@ class Settings(BaseSettings):
     # llm = local model via LM Studio/Ollama, rules = offline keyword extractor, mock = fixed demo tasks
     slm_mode: str = ""
 
+    # --- Security ---
+    app_secret: str = ""                 # signs login tokens and encrypts stored Jira tokens (auto-generated in dev)
+    superadmin_email: str = ""           # platform super admin, created on first start
+    superadmin_password: str = ""
+
 
 settings = Settings()

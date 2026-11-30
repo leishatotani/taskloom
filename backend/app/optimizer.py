@@ -76,10 +76,12 @@ def optimal_allocate(
     developers: list[Developer],
     time_limit_s: float = 5.0,
     affinity: dict[tuple[str, str], int] | None = None,
+    base_load: dict[str, int] | None = None,
 ) -> AllocationResult:
     """CP-SAT optimizer: respects role and capacity, minimizes the heaviest load.
 
-    `affinity` (task_id, developer_id) -> bonus is a third, lowest-priority goal: it only
+    `base_load` is work people already carry (e.g. manual assignments kept as they are); it counts
+    against capacity and balance. `affinity` (task_id, developer_id) -> bonus is a third, lowest-priority goal: it only
     decides between plans that are equally good on assigned work and on balance.
     """
     model = cp_model.CpModel()
@@ -95,20 +97,24 @@ def optimal_allocate(
         if vars_t:
             model.Add(sum(vars_t) <= 1)
 
-    # Rule 2: never exceed a developer's capacity.
+    # Rule 2: never exceed a developer's capacity (counting work they already carry).
+    base = base_load or {}
     load = {}
+    has_terms = {}
     for d in developers:
         terms = [t.points * x[(t.id, d.id)] for t in tasks if (t.id, d.id) in x]
-        load[d.id] = sum(terms) if terms else 0
+        has_terms[d.id] = bool(terms)
+        load[d.id] = base.get(d.id, 0) + (sum(terms) if terms else 0)
         if terms:
             model.Add(load[d.id] <= d.capacity_points)
 
     # Objective, in two tiers (a large weight makes tier 1 always win):
     #   tier 1: assign as much priority-weighted work as possible
     #   tier 2: minimize the maximum developer load
-    max_load = model.NewIntVar(0, sum(t.points for t in tasks) or 1, "max_load")
+    max_load = model.NewIntVar(0, (sum(t.points for t in tasks) or 1) + max(base.values(), default=0), "max_load")
     for d in developers:
-        if not isinstance(load[d.id], int):
+        model.Add(max_load >= base.get(d.id, 0))
+        if has_terms[d.id]:
             model.Add(load[d.id] <= max_load)
     affinity = affinity or {}
     aff_terms = [affinity[k] * x[k] for k in x if k in affinity]

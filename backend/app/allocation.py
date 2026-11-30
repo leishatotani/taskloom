@@ -38,7 +38,7 @@ def greedy_allocate(tasks: list[Task], developers: list[Developer]) -> Allocatio
             assignment_by_task[t.id] = Assignment(
                 task_id=t.id,
                 developer_id=None,
-                reason=f"No {t.type.value} developer available",
+                reason=f"No {t.type} developer available",
             )
             unassigned.append(t.id)
             continue
@@ -51,7 +51,7 @@ def greedy_allocate(tasks: list[Task], developers: list[Developer]) -> Allocatio
             task_id=t.id,
             developer_id=chosen.id,
             reason=(
-                f"least-loaded {t.type.value} dev '{chosen.name}' "
+                f"least-loaded {t.type} dev '{chosen.name}' "
                 f"(load now {load_points[chosen.id]} pts)"
             ),
         )

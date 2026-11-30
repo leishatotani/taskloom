@@ -165,3 +165,33 @@ class RuleBasedExtractor:
             tasks.append(make(prd_text.strip()[:200] or "Implement PRD", DevType.backend))
         cleaned, _ = sanitize_tasks(tasks)
         return TaskList(tasks=cleaned)
+
+
+# ---------------------------------------------------------------- map task types onto a workspace's roles
+_ROLE_HINTS = {
+    "frontend": ["front", "ui", "web", "mobile", "design"],
+    "backend": ["back", "api", "server", "data", "platform"],
+    "devops": ["devops", "ops", "infra", "sre", "platform", "cloud"],
+    "qa": ["qa", "test", "quality"],
+    "design": ["design", "ux", "ui"],
+}
+
+
+def normalize_roles(tasks: list[Task], roles: list[str]) -> list[Task]:
+    """Make every task's `type` one of the workspace's roles (best fuzzy match, else the first role)."""
+    if not roles:
+        return tasks
+    lower = {r.lower(): r for r in roles}
+    out = []
+    for t in tasks:
+        label = t.type
+        if label in roles:
+            out.append(t)
+            continue
+        if label.lower() in lower:
+            out.append(t.model_copy(update={"type": lower[label.lower()]}))
+            continue
+        hints = _ROLE_HINTS.get(label.lower(), [label.lower()])
+        match = next((r for r in roles if any(h in r.lower() for h in hints)), roles[0])
+        out.append(t.model_copy(update={"type": match}))
+    return out

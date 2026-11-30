@@ -1,31 +1,32 @@
-r"""FastAPI entrypoint.
+r"""Taskloom API (FastAPI).
 
-End-to-end flow: submit PRD (text or PDF) -> extract tasks (SLM) -> allocate
-(greedy / CP-SAT / baselines) -> review/edit -> plan sprints -> approve -> Jira.
+Workspaces (companies) -> projects -> PRDs -> tasks. A lead picks who works on a project; the
+system extracts tasks from PRDs, balances them across that project team, and syncs to Jira.
 
 Run from the project root:
     .venv/bin/python -m uvicorn app.main:app --reload --app-dir backend
 """
 from typing import Literal, Optional
+from urllib.parse import urlparse
 
+import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.allocation import greedy_allocate, load_balance_stats, loads_from_assignments
 from app.config import settings
-from app.jira_client import JiraAdapter, get_jira_adapter
-from app.learning import compute_affinity, task_text
-from app.optimizer import optimal_allocate, random_allocate, round_robin_allocate
+from app.deps import Ctx, ctx, current_user, need, need_super
+from app.extraction import normalize_roles
+from app.jira_client import JiraAdapter, RealJira, get_jira_adapter
+from app.learning import task_text
+from app.logic import (SIZE_LABEL, auto_assign, build_board, build_plan, dpp, project_devs, sync_prd)
 from app.pdf_reader import extract_text
-from app.planning import critical_path, schedule_sprints, validate_dependencies
-from app.schemas import AllocationResult, Developer, DevType, Task
-from app.slm import SLMClient, get_slm_client
+from app.security import decrypt, encrypt, hash_password, make_token, verify_password
+from app.slm import get_slm_client
 from app.store import store
 
-app = FastAPI(title=settings.app_name, version=settings.version)
+app = FastAPI(title="Taskloom", version="1.0.0")
 
-# Allow the Next.js dev server to call the API.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
@@ -33,356 +34,710 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-Method = Literal["optimal", "greedy", "round_robin", "random"]
-METHODS = {
-    "optimal": lambda tasks, devs: optimal_allocate(
-        tasks, devs, affinity=compute_affinity(tasks, devs, store.list_overrides())),
-    "greedy": lambda tasks, devs: greedy_allocate(tasks, devs),
-    "round_robin": lambda tasks, devs: round_robin_allocate(tasks, devs),
-    "random": lambda tasks, devs: random_allocate(tasks, devs, seed=0),
-}
+
+@app.on_event("startup")
+def ensure_superadmin() -> None:
+    """Create the platform super admin from SUPERADMIN_EMAIL / SUPERADMIN_PASSWORD (if set)."""
+    if settings.superadmin_email and settings.superadmin_password:
+        if store.get_user_by_email(settings.superadmin_email) is None:
+            store.create_user(settings.superadmin_email, "Platform Admin",
+                              hash_password(settings.superadmin_password), is_superadmin=True)
 
 
-# --- dependency seams (overridable in tests) ---
-def slm_dep() -> SLMClient:
-    return get_slm_client()
+# ---------------------------------------------------------------- dependency seams (overridable in tests)
+def slm_dep(c: Ctx = Depends(ctx)):
+    s = c.ws["settings"]
+    return get_slm_client(s["ai"], s["roles"])
 
 
-def jira_dep() -> JiraAdapter:
-    return get_jira_adapter()
+def jira_dep(c: Ctx = Depends(ctx)) -> JiraAdapter:
+    return get_jira_adapter(_jira_cfg(c.ws))
 
 
-# --- request bodies ---
+def _jira_cfg(ws: dict) -> dict:
+    j = ws["settings"]["jira"]
+    return {"base_url": j.get("base_url", ""), "email": j.get("email", ""),
+            "token": decrypt(j["token_enc"]) if j.get("token_enc") else "", "project_key": j.get("project_key", "")}
+
+
+# ---------------------------------------------------------------- request bodies
+class SignupIn(BaseModel):
+    workspace_name: str = Field(min_length=2, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+    email: str = Field(min_length=5, max_length=120)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+class AcceptInviteIn(BaseModel):
+    token: str
+    name: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=8, max_length=200)
+
+
+class InviteIn(BaseModel):
+    email: str = Field(min_length=5, max_length=120)
+    role: Literal["viewer", "member", "lead", "admin"]
+
+
+class RoleIn(BaseModel):
+    role: Literal["viewer", "member", "lead", "admin"]
+
+
+class PlatformWorkspaceIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    admin_name: str
+    admin_email: str
+    admin_password: str = Field(min_length=8)
+
+
+class SuspendIn(BaseModel):
+    suspended: bool
+
+
+class MemberIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    role: str
+    skills: list[str] = []
+    capacity_days: float = Field(default=8, ge=0, le=60)
+    email: Optional[str] = None
+
+
+class TeamEntry(BaseModel):
+    member_id: int
+    share: int = Field(default=100, ge=5, le=100)
+
+
+class ProjectIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str = ""
+    team: list[TeamEntry] = []
+
+
+class ProjectPatch(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    team: Optional[list[TeamEntry]] = None
+
+
 class PRDIn(BaseModel):
-    title: str
-    content: str
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1)
 
 
-class AssignmentOverride(BaseModel):
-    developer_id: Optional[str] = None
+class PRDPatch(BaseModel):
+    title: Optional[str] = None
+    content: Optional[str] = None
 
 
-class DeveloperIn(BaseModel):
-    name: str
-    role: DevType
-    capacity_points: int = 20
-    jira_account_id: Optional[str] = None
+class AssignIn(BaseModel):
+    prd_id: int
+    task_id: str
+    member_id: Optional[str] = None
 
 
-class PortfolioIn(BaseModel):
-    prd_ids: list[int]
-    method: Method = "optimal"
+class AutoAssignIn(BaseModel):
+    scope: Literal["unassigned", "all"] = "unassigned"
 
 
-# --- helpers ---
-def _require_prd(prd_id: int):
-    rec = store.get_prd(prd_id)
+class StatusIn(BaseModel):
+    status: Literal["todo", "doing", "done"]
+
+
+class AISettings(BaseModel):
+    mode: Optional[Literal["rules", "llm", "mock"]] = None
+    base_url: Optional[str] = None
+    model: Optional[str] = None
+
+
+class JiraSettings(BaseModel):
+    base_url: Optional[str] = None
+    email: Optional[str] = None
+    token: Optional[str] = None
+    project_key: Optional[str] = None
+
+
+class SettingsIn(BaseModel):
+    name: Optional[str] = None
+    roles: Optional[list[str]] = None
+    days_per_point: Optional[float] = Field(default=None, gt=0.05, le=5)
+    sprint_days: Optional[int] = Field(default=None, ge=1, le=30)
+    ai: Optional[AISettings] = None
+    jira: Optional[JiraSettings] = None
+
+
+# ---------------------------------------------------------------- small helpers
+def clean_url(url: str) -> str:
+    """Keep only scheme + host (people paste long Jira links with ?continue=... on the end)."""
+    url = (url or "").strip()
+    if not url:
+        return ""
+    if "://" not in url:
+        url = "https://" + url
+    p = urlparse(url)
+    return f"{p.scheme}://{p.netloc}"
+
+
+def _need_project(c: Ctx, project_id: int) -> dict:
+    p = store.get_project(c.ws_id, project_id)
+    if p is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    return p
+
+
+def _need_prd(c: Ctx, prd_id: int):
+    rec = store.get_prd(c.ws_id, prd_id)
     if rec is None:
-        raise HTTPException(status_code=404, detail=f"PRD {prd_id} not found")
+        raise HTTPException(status_code=404, detail="PRD not found.")
     return rec
 
 
-def _view(rec) -> dict:
-    """Joined, UI-friendly snapshot: tasks + current assignments + loads + jira."""
-    developers = store.developers
-    result: AllocationResult = loads_from_assignments(rec.tasks, developers, rec.assignments)
-    dev_name = {d.id: d.name for d in developers}
-    return {
-        "id": rec.id,
-        "title": rec.title,
-        "approved": rec.approved,
-        "developers": [d.model_dump() for d in developers],
-        "tasks": [t.model_dump() for t in rec.tasks],
-        "assignments": [
-            {
-                "task_id": a.task_id,
-                "developer_id": a.developer_id,
-                "developer_name": dev_name.get(a.developer_id),
-            }
-            for a in result.assignments
-        ],
-        "loads": [load.model_dump() for load in result.loads],
-        "stats": load_balance_stats(result),
-        "unassigned_task_ids": result.unassigned_task_ids,
-        "jira": rec.jira,
-    }
+def _member_view(m: dict) -> dict:
+    return {"id": m["id"], "name": m["name"], "email": m["email"], "role": m["role"], "skills": m["skills"],
+            "capacity_days": m["capacity_days"], "jira_linked": bool(m["jira_account_id"]),
+            "has_login": m["user_id"] is not None}
 
 
-def _issue_description(task, dev_name: Optional[str]) -> str:
-    lines = [task.description or task.title, ""]
-    if task.acceptance_criteria:
-        lines.append("Acceptance criteria:")
-        lines += [f"- {c}" for c in task.acceptance_criteria]
-        lines.append("")
-    lines.append(
-        f"Type: {task.type.value} | Priority: {task.priority.value} | Effort: {task.estimated_effort.value}"
-    )
-    lines.append(f"Suggested assignee: {dev_name or 'Unassigned'}")
-    if task.source_requirement:
-        lines.append(f"Source: {task.source_requirement}")
-    return "\n".join(lines)
+def _link_login(ws_id: int, email: Optional[str]) -> Optional[int]:
+    """If a person's email matches someone who has a login in this workspace, link them."""
+    if not email:
+        return None
+    u = store.get_user_by_email(email)
+    if u and store.get_membership(u["id"], ws_id):
+        return u["id"]
+    return None
 
 
-def _extract_into(rec, slm: SLMClient) -> None:
-    try:
-        task_list = slm.extract_tasks(rec.content)
-    except Exception as e:  # SLM unreachable / invalid output after retries
-        raise HTTPException(status_code=502, detail=f"SLM extraction failed: {e}")
-    rec.tasks = task_list.tasks
-    rec.assignments = {t.id: None for t in rec.tasks}
-    rec.approved = False
-    rec.jira = []
-    store.save(rec)
-
-
-# --- endpoints ---
-@app.get("/health", tags=["meta"])
-def health() -> dict:
-    return {
-        "status": "ok",
-        "app": settings.app_name,
-        "version": settings.version,
-        "lm_studio": settings.lm_studio_base_url,
-        "use_mock_slm": settings.use_mock_slm,
-        "extractor": settings.slm_mode or ("mock" if settings.use_mock_slm else "llm"),
-        "model": settings.lm_model_id,
-        "jira_project": settings.jira_project_key if (settings.jira_base_url and settings.jira_api_token) else None,
-        "jira_configured": bool(settings.jira_base_url and settings.jira_api_token),
-        "database": store.engine.dialect.name,
-    }
-
-
-# ---- team ----
-@app.get("/api/team", tags=["team"])
-def get_team() -> list[dict]:
-    return [d.model_dump() for d in store.developers]
-
-
-@app.post("/api/team", tags=["team"], status_code=201)
-def add_developer(body: DeveloperIn) -> dict:
-    dev = Developer(id=store.next_dev_id(), **body.model_dump())
-    return store.upsert_developer(dev).model_dump()
-
-
-@app.put("/api/team/{dev_id}", tags=["team"])
-def update_developer(dev_id: str, body: DeveloperIn) -> dict:
-    if store.dev_by_id(dev_id) is None:
-        raise HTTPException(status_code=404, detail=f"Developer {dev_id} not found")
-    return store.upsert_developer(Developer(id=dev_id, **body.model_dump())).model_dump()
-
-
-@app.delete("/api/team/{dev_id}", tags=["team"])
-def delete_developer(dev_id: str) -> dict:
-    if not store.delete_developer(dev_id):
-        raise HTTPException(status_code=404, detail=f"Developer {dev_id} not found")
-    return {"deleted": dev_id}
-
-
-@app.post("/api/team/sync-jira", tags=["team"])
-def sync_team_with_jira(jira: JiraAdapter = Depends(jira_dep)) -> list[dict]:
-    """Look up each developer's Jira accountId by name so tickets can be assigned."""
-    out = []
-    for d in store.developers:
-        try:
-            account = jira.find_account_id(d.name)
-            error = None
-        except Exception as e:
-            account, error = None, str(e)
-        if account and account != d.jira_account_id:
-            store.upsert_developer(d.model_copy(update={"jira_account_id": account}))
-        out.append({"developer_id": d.id, "name": d.name, "jira_account_id": account, "error": error})
+def _session(user: dict, token: Optional[str] = None) -> dict:
+    out = {"user": {"id": user["id"], "name": user["name"], "email": user["email"],
+                    "is_superadmin": user["is_superadmin"]},
+           "workspaces": store.user_workspaces(user["id"])}
+    if token:
+        out["token"] = token
     return out
 
 
-# ---- PRDs ----
-@app.post("/api/prds", tags=["prd"], status_code=201)
-def create_prd(body: PRDIn) -> dict:
-    rec = store.add_prd(body.title, body.content)
+# ================================================================ health
+@app.get("/health", tags=["meta"])
+def health() -> dict:
+    return {"status": "ok", "app": "Taskloom", "version": app.version, "database": store.engine.dialect.name}
+
+
+# ================================================================ auth
+@app.post("/api/auth/signup", tags=["auth"], status_code=201)
+def signup(body: SignupIn) -> dict:
+    """Create a brand-new workspace (company) and its first admin."""
+    if store.get_user_by_email(body.email):
+        raise HTTPException(status_code=409, detail="An account with this email already exists. Sign in instead.")
+    user = store.create_user(body.email, body.name, hash_password(body.password))
+    ws = store.create_workspace(body.workspace_name)
+    store.add_membership(user["id"], ws["id"], "admin")
+    store.log(ws["id"], user["name"], "workspace.created", body.workspace_name)
+    return _session(user, make_token(user["id"]))
+
+
+@app.post("/api/auth/login", tags=["auth"])
+def login(body: LoginIn) -> dict:
+    user = store.get_user_by_email(body.email)
+    if not user or not verify_password(body.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Wrong email or password.")
+    return _session(user, make_token(user["id"]))
+
+
+@app.get("/api/auth/me", tags=["auth"])
+def me(user: dict = Depends(current_user)) -> dict:
+    return _session(user)
+
+
+@app.get("/api/auth/invite/{token}", tags=["auth"])
+def invite_info(token: str) -> dict:
+    inv = store.get_invite(token)
+    if not inv or inv["used"]:
+        raise HTTPException(status_code=404, detail="This invitation link is invalid or has already been used.")
+    ws = store.get_workspace(inv["workspace_id"])
+    return {"workspace_name": ws["name"], "email": inv["email"], "role": inv["role"],
+            "has_account": store.get_user_by_email(inv["email"]) is not None}
+
+
+@app.post("/api/auth/accept-invite", tags=["auth"])
+def accept_invite(body: AcceptInviteIn) -> dict:
+    inv = store.get_invite(body.token)
+    if not inv or inv["used"]:
+        raise HTTPException(status_code=404, detail="This invitation link is invalid or has already been used.")
+    user = store.get_user_by_email(inv["email"])
+    if user is None:
+        user = store.create_user(inv["email"], body.name, hash_password(body.password))
+    elif not verify_password(body.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="You already have an account with this email: enter your existing password.")
+    store.add_membership(user["id"], inv["workspace_id"], inv["role"])
+    store.use_invite(body.token)
+    for m in store.list_team(inv["workspace_id"]):  # link to a matching people-profile, if there is one
+        if m["email"] and m["email"].lower() == inv["email"] and m["user_id"] is None:
+            store.update_member(inv["workspace_id"], m["id"], user_id=user["id"])
+    store.log(inv["workspace_id"], user["name"], "invite.accepted", f"{inv['email']} as {inv['role']}")
+    return _session(user, make_token(user["id"]))
+
+
+# ================================================================ platform (super admin)
+@app.get("/api/platform/workspaces", tags=["platform"])
+def platform_workspaces(_: dict = Depends(need_super)) -> list[dict]:
+    return [{"id": w["id"], "name": w["name"], "suspended": w["suspended"], "created_at": w["created_at"],
+             **store.workspace_counts(w["id"])} for w in store.list_workspaces()]
+
+
+@app.post("/api/platform/workspaces", tags=["platform"], status_code=201)
+def platform_create_workspace(body: PlatformWorkspaceIn, su: dict = Depends(need_super)) -> dict:
+    if store.get_user_by_email(body.admin_email):
+        raise HTTPException(status_code=409, detail="That admin email already has an account.")
+    ws = store.create_workspace(body.name)
+    admin = store.create_user(body.admin_email, body.admin_name, hash_password(body.admin_password))
+    store.add_membership(admin["id"], ws["id"], "admin")
+    store.log(ws["id"], su["name"], "workspace.created", f"{body.name} (by platform admin)")
+    return {"id": ws["id"], "name": ws["name"]}
+
+
+@app.put("/api/platform/workspaces/{ws_id}", tags=["platform"])
+def platform_suspend(ws_id: int, body: SuspendIn, su: dict = Depends(need_super)) -> dict:
+    if store.get_workspace(ws_id) is None:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    store.update_workspace(ws_id, suspended=body.suspended)
+    store.log(ws_id, su["name"], "workspace.suspended" if body.suspended else "workspace.reactivated")
+    return {"id": ws_id, "suspended": body.suspended}
+
+
+# ================================================================ settings (admin)
+def _public_settings(ws: dict) -> dict:
+    s = ws["settings"]
+    return {"name": ws["name"], "roles": s["roles"], "days_per_point": s["days_per_point"],
+            "sprint_days": s["sprint_days"], "ai": s["ai"],
+            "jira": {"base_url": s["jira"]["base_url"], "email": s["jira"]["email"],
+                     "project_key": s["jira"]["project_key"], "token_set": bool(s["jira"]["token_enc"])}}
+
+
+@app.get("/api/settings", tags=["settings"])
+def get_settings(c: Ctx = Depends(ctx)) -> dict:
+    out = _public_settings(c.ws)
+    if c.role != "admin":  # non-admins only need the basics (roles, units)
+        out.pop("jira")
+        out.pop("ai")
+    out["my_role"] = c.role
+    out["size_labels"] = SIZE_LABEL
+    return out
+
+
+@app.put("/api/settings", tags=["settings"])
+def put_settings(body: SettingsIn, c: Ctx = Depends(need("admin"))) -> dict:
+    patch: dict = {}
+    if body.roles is not None:
+        roles = [r.strip() for r in body.roles if r.strip()]
+        if not roles or len(set(x.lower() for x in roles)) != len(roles) or len(roles) > 20:
+            raise HTTPException(status_code=400, detail="Give between 1 and 20 different role names.")
+        patch["roles"] = roles
+    if body.days_per_point is not None:
+        patch["days_per_point"] = body.days_per_point
+    if body.sprint_days is not None:
+        patch["sprint_days"] = body.sprint_days
+    if body.ai is not None:
+        ai = body.ai.model_dump(exclude_none=True)
+        if "base_url" in ai:
+            ai["base_url"] = ai["base_url"].strip()
+        patch["ai"] = ai
+    if body.jira is not None:
+        j = body.jira.model_dump(exclude_none=True)
+        out = {}
+        if "base_url" in j:
+            out["base_url"] = clean_url(j["base_url"])
+        if "email" in j:
+            out["email"] = j["email"].strip()
+        if "project_key" in j:
+            out["project_key"] = j["project_key"].strip().upper()
+        if j.get("token", "").strip():
+            out["token_enc"] = encrypt(j["token"].strip())
+        patch["jira"] = out
+    ws = store.update_workspace(c.ws_id, name=body.name, settings_patch=patch)
+    store.log(c.ws_id, c.name, "settings.updated", ", ".join(list(patch) + (["name"] if body.name else [])))
+    return _public_settings(ws)
+
+
+@app.post("/api/settings/jira/test", tags=["settings"])
+def test_jira(body: JiraSettings, c: Ctx = Depends(need("admin"))) -> dict:
+    """Try the Jira details (typed or saved) and list projects to pick from."""
+    saved = _jira_cfg(c.ws)
+    cfg = {"base_url": clean_url(body.base_url) if body.base_url else saved["base_url"],
+           "email": (body.email or saved["email"]).strip(),
+           "token": (body.token or "").strip() or saved["token"],
+           "project_key": body.project_key or saved["project_key"] or "X"}
+    if not (cfg["base_url"] and cfg["email"] and cfg["token"]):
+        return {"ok": False, "error": "Fill in the Jira address, email and API token first."}
+    try:
+        info = RealJira(base_url=cfg["base_url"], email=cfg["email"], api_token=cfg["token"],
+                        project_key=cfg["project_key"]).check()
+        return {"ok": True, **info}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:300]}
+
+
+@app.post("/api/settings/ai/test", tags=["settings"])
+def test_ai(body: AISettings, c: Ctx = Depends(need("admin"))) -> dict:
+    """Ask the AI server which models it has."""
+    base = (body.base_url or c.ws["settings"]["ai"]["base_url"]).rstrip("/")
+    try:
+        r = httpx.get(f"{base}/models", timeout=5.0)
+        r.raise_for_status()
+        return {"ok": True, "models": sorted(m["id"] for m in r.json().get("data", []))}
+    except Exception:
+        return {"ok": False, "error": f"Could not reach an AI server at {base}. Is it running?"}
+
+
+@app.get("/api/audit", tags=["settings"])
+def audit(c: Ctx = Depends(need("admin"))) -> list[dict]:
+    return store.list_audit(c.ws_id)
+
+
+# ================================================================ access: who can log in (admin)
+@app.get("/api/access", tags=["access"])
+def access(c: Ctx = Depends(need("admin"))) -> dict:
+    return {"users": store.list_access(c.ws_id), "invites": store.list_invites(c.ws_id)}
+
+
+@app.post("/api/access/invite", tags=["access"], status_code=201)
+def invite(body: InviteIn, c: Ctx = Depends(need("admin"))) -> dict:
+    inv = store.create_invite(c.ws_id, body.email, body.role)
+    store.log(c.ws_id, c.name, "invite.created", f"{body.email} as {body.role}")
+    return {**inv, "link_path": f"/invite/{inv['token']}"}
+
+
+def _other_admins(ws_id: int, user_id: int) -> int:
+    return sum(1 for u in store.list_access(ws_id) if u["role"] == "admin" and u["user_id"] != user_id)
+
+
+@app.put("/api/access/{user_id}", tags=["access"])
+def change_role(user_id: int, body: RoleIn, c: Ctx = Depends(need("admin"))) -> dict:
+    cur = store.get_membership(user_id, c.ws_id)
+    if cur is None:
+        raise HTTPException(status_code=404, detail="That person isn't in this workspace.")
+    if cur == "admin" and body.role != "admin" and _other_admins(c.ws_id, user_id) == 0:
+        raise HTTPException(status_code=400, detail="A workspace needs at least one admin.")
+    store.add_membership(user_id, c.ws_id, body.role)
+    store.log(c.ws_id, c.name, "access.changed", f"user {user_id}: {cur} -> {body.role}")
+    return {"user_id": user_id, "role": body.role}
+
+
+@app.delete("/api/access/{user_id}", tags=["access"])
+def remove_access(user_id: int, c: Ctx = Depends(need("admin"))) -> dict:
+    cur = store.get_membership(user_id, c.ws_id)
+    if cur is None:
+        raise HTTPException(status_code=404, detail="That person isn't in this workspace.")
+    if cur == "admin" and _other_admins(c.ws_id, user_id) == 0:
+        raise HTTPException(status_code=400, detail="A workspace needs at least one admin.")
+    store.remove_membership(user_id, c.ws_id)
+    store.log(c.ws_id, c.name, "access.removed", f"user {user_id}")
+    return {"removed": user_id}
+
+
+# ================================================================ people (who work can be assigned to)
+def _check_role(c: Ctx, role: str) -> None:
+    roles = c.ws["settings"]["roles"]
+    if role not in roles:
+        raise HTTPException(status_code=400, detail=f"'{role}' isn't one of this workspace's roles: {', '.join(roles)}.")
+
+
+@app.get("/api/team", tags=["team"])
+def get_team(c: Ctx = Depends(ctx)) -> list[dict]:
+    return [_member_view(m) for m in store.list_team(c.ws_id)]
+
+
+@app.post("/api/team", tags=["team"], status_code=201)
+def add_member(body: MemberIn, c: Ctx = Depends(need("lead"))) -> dict:
+    _check_role(c, body.role)
+    m = store.add_member(c.ws_id, name=body.name, role=body.role, skills=[s.strip() for s in body.skills if s.strip()],
+                         capacity_days=body.capacity_days, email=body.email, user_id=_link_login(c.ws_id, body.email))
+    store.log(c.ws_id, c.name, "person.added", f"{body.name} ({body.role})")
+    return _member_view(m)
+
+
+@app.put("/api/team/{member_id}", tags=["team"])
+def update_member(member_id: int, body: MemberIn, c: Ctx = Depends(need("lead"))) -> dict:
+    _check_role(c, body.role)
+    m = store.update_member(c.ws_id, member_id, name=body.name, role=body.role,
+                            skills=[s.strip() for s in body.skills if s.strip()],
+                            capacity_days=body.capacity_days, email=body.email or None,
+                            user_id=_link_login(c.ws_id, body.email))
+    if m is None:
+        raise HTTPException(status_code=404, detail="Person not found.")
+    return _member_view(m)
+
+
+@app.delete("/api/team/{member_id}", tags=["team"])
+def delete_member(member_id: int, c: Ctx = Depends(need("admin"))) -> dict:
+    if not store.delete_member(c.ws_id, member_id):
+        raise HTTPException(status_code=404, detail="Person not found.")
+    store.log(c.ws_id, c.name, "person.removed", f"person {member_id}")
+    return {"deleted": member_id}
+
+
+@app.post("/api/team/sync-jira", tags=["team"])
+def sync_team_with_jira(c: Ctx = Depends(need("admin")), jira: JiraAdapter = Depends(jira_dep)) -> list[dict]:
+    """Find each person's Jira account (by email, else name) so tickets can be assigned to them."""
+    out = []
+    for m in store.list_team(c.ws_id):
+        if m["jira_account_id"]:
+            out.append({"id": m["id"], "name": m["name"], "linked": True, "error": None})
+            continue
+        try:
+            account, error = jira.find_account_id(m["email"] or m["name"]), None
+        except Exception as e:
+            account, error = None, str(e)[:200]
+        if account:
+            store.update_member(c.ws_id, m["id"], jira_account_id=account)
+        out.append({"id": m["id"], "name": m["name"], "linked": bool(account), "error": error})
+    return out
+
+
+# ================================================================ projects
+def _project_summary(c: Ctx, p: dict) -> dict:
+    recs = store.list_prds(c.ws_id, p["id"])
+    tasks = [t for r in recs for t in r.tasks]
+    assigned = sum(1 for r in recs for t in r.tasks if r.assignments.get(t.id))
+    return {"id": p["id"], "name": p["name"], "description": p["description"], "team_size": len(p["team"]),
+            "prd_count": len(recs), "task_count": len(tasks), "assigned_count": assigned,
+            "synced_count": sum(1 for r in recs for j in r.jira if j.get("key"))}
+
+
+@app.get("/api/projects", tags=["projects"])
+def list_projects(c: Ctx = Depends(ctx)) -> list[dict]:
+    return [_project_summary(c, p) for p in store.list_projects(c.ws_id)]
+
+
+def _valid_team(c: Ctx, team: list[TeamEntry]) -> list[dict]:
+    ids = {m["id"] for m in store.list_team(c.ws_id)}
+    seen, out = set(), []
+    for t in team:
+        if t.member_id not in ids:
+            raise HTTPException(status_code=400, detail=f"Person {t.member_id} isn't in this workspace.")
+        if t.member_id not in seen:
+            seen.add(t.member_id)
+            out.append({"member_id": t.member_id, "share": t.share})
+    return out
+
+
+@app.post("/api/projects", tags=["projects"], status_code=201)
+def create_project(body: ProjectIn, c: Ctx = Depends(need("lead"))) -> dict:
+    p = store.create_project(c.ws_id, body.name, body.description, _valid_team(c, body.team))
+    store.log(c.ws_id, c.name, "project.created", body.name)
+    return _project_summary(c, p)
+
+
+@app.get("/api/projects/{project_id}", tags=["projects"])
+def get_project(project_id: int, c: Ctx = Depends(ctx)) -> dict:
+    p = _need_project(c, project_id)
+    people = {m["id"]: m for m in store.list_team(c.ws_id)}
+    return {**_project_summary(c, p), "team": [
+        {"member_id": t["member_id"], "share": t["share"], "name": people[t["member_id"]]["name"],
+         "role": people[t["member_id"]]["role"]} for t in p["team"] if t["member_id"] in people],
+        "prds": [{"id": r.id, "title": r.title, "n_tasks": len(r.tasks),
+                  "n_assigned": sum(1 for t in r.tasks if r.assignments.get(t.id)),
+                  "n_synced": sum(1 for j in r.jira if j.get("key")), "synced": r.approved}
+                 for r in store.list_prds(c.ws_id, p["id"])]}
+
+
+@app.put("/api/projects/{project_id}", tags=["projects"])
+def update_project(project_id: int, body: ProjectPatch, c: Ctx = Depends(need("lead"))) -> dict:
+    p = _need_project(c, project_id)
+    team = _valid_team(c, body.team) if body.team is not None else None
+    store.update_project(c.ws_id, project_id, name=body.name, description=body.description, team=team)
+    if team is not None:  # anyone removed from the team loses their assignments on this project
+        keep = {str(t["member_id"]) for t in team}
+        for r in store.list_prds(c.ws_id, project_id):
+            r.assignments = {k: (v if v in keep else None) for k, v in r.assignments.items()}
+            store.save(r)
+        store.log(c.ws_id, c.name, "project.team_changed", p["name"])
+    return get_project(project_id, c)
+
+
+@app.delete("/api/projects/{project_id}", tags=["projects"])
+def delete_project(project_id: int, c: Ctx = Depends(need("admin"))) -> dict:
+    p = _need_project(c, project_id)
+    store.delete_project(c.ws_id, project_id)
+    store.log(c.ws_id, c.name, "project.deleted", p["name"])
+    return {"deleted": project_id}
+
+
+# ---- PRDs
+@app.post("/api/projects/{project_id}/prds", tags=["prds"], status_code=201)
+def add_prd(project_id: int, body: PRDIn, c: Ctx = Depends(need("lead"))) -> dict:
+    _need_project(c, project_id)
+    rec = store.add_prd(c.ws_id, project_id, body.title, body.content)
+    store.log(c.ws_id, c.name, "prd.added", body.title)
     return {"id": rec.id, "title": rec.title}
 
 
-@app.post("/api/prds/upload", tags=["prd"], status_code=201)
-async def upload_prd(title: str = Form(...), file: UploadFile = File(...)) -> dict:
-    """Create a PRD from an uploaded PDF or text/markdown file."""
-    data = await file.read()
+@app.post("/api/projects/{project_id}/prds/upload", tags=["prds"], status_code=201)
+async def upload_prd(project_id: int, title: str = Form(""), file: UploadFile = File(...),
+                     c: Ctx = Depends(need("lead"))) -> dict:
+    _need_project(c, project_id)
     try:
-        text = extract_text(data, file.filename or "")
+        text = extract_text(await file.read(), file.filename or "")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    rec = store.add_prd(title or (file.filename or "Untitled PRD"), text)
+    rec = store.add_prd(c.ws_id, project_id, title or (file.filename or "Untitled PRD"), text)
+    store.log(c.ws_id, c.name, "prd.uploaded", rec.title)
     return {"id": rec.id, "title": rec.title, "chars": len(text)}
 
 
-@app.get("/api/prds", tags=["prd"])
-def list_prds() -> list[dict]:
-    return [{"id": r.id, "title": r.title, "n_tasks": len(r.tasks), "approved": r.approved}
-            for r in store.list_prds()]
+def _prd_view(rec) -> dict:
+    return {"id": rec.id, "project_id": rec.project_id, "title": rec.title, "content": rec.content,
+            "approved": rec.approved,
+            "tasks": [{**t.model_dump(mode="json"), "assignee_id": rec.assignments.get(t.id),
+                       "reason": rec.reasons.get(t.id, "")} for t in rec.tasks]}
 
 
-@app.post("/api/prds/{prd_id}/extract", tags=["prd"])
-def extract(prd_id: int, slm: SLMClient = Depends(slm_dep)) -> dict:
-    """Step 1-3: SLM turns the PRD into validated, typed tasks."""
-    rec = _require_prd(prd_id)
-    _extract_into(rec, slm)
-    return _view(rec)
+@app.get("/api/prds/{prd_id}", tags=["prds"])
+def get_prd(prd_id: int, c: Ctx = Depends(ctx)) -> dict:
+    return _prd_view(_need_prd(c, prd_id))
 
 
-@app.post("/api/prds/{prd_id}/allocate", tags=["prd"])
-def allocate(prd_id: int, method: Method = "optimal") -> dict:
-    """Step 4: suggest an allocation with the chosen method (default: CP-SAT optimizer)."""
-    rec = _require_prd(prd_id)
-    if not rec.tasks:
-        raise HTTPException(status_code=400, detail="No tasks yet — run /extract first")
-    result = METHODS[method](rec.tasks, store.developers)
-    rec.assignments = {a.task_id: a.developer_id for a in result.assignments}
+@app.put("/api/prds/{prd_id}", tags=["prds"])
+def edit_prd(prd_id: int, body: PRDPatch, c: Ctx = Depends(need("lead"))) -> dict:
+    rec = _need_prd(c, prd_id)
+    if body.title is not None:
+        rec.title = body.title.strip() or rec.title
+    if body.content is not None:
+        rec.content = body.content
     store.save(rec)
-    view = _view(rec)
-    view["method"] = method
-    return view
+    return _prd_view(rec)
 
 
-@app.get("/api/prds/{prd_id}/compare", tags=["prd"])
-def compare(prd_id: int) -> dict:
-    """Run every allocation method on this PRD and report balance metrics side by side."""
-    rec = _require_prd(prd_id)
-    if not rec.tasks:
-        raise HTTPException(status_code=400, detail="No tasks yet — run /extract first")
-    devs = store.developers
-    cap = {d.id: d.capacity_points for d in devs}
-    rows = []
-    for name, fn in METHODS.items():
-        res = fn(rec.tasks, devs)
-        stats = load_balance_stats(res)
-        rows.append({
-            "method": name,
-            "spread": stats["spread"],
-            "max_load": stats["max_load"],
-            "stdev": stats["stdev"],
-            "over_capacity": sum(1 for l in res.loads if l.assigned_points > cap[l.developer_id]),
-            "unassigned": len(res.unassigned_task_ids),
-        })
-    return {"prd_id": prd_id, "methods": rows}
+@app.delete("/api/prds/{prd_id}", tags=["prds"])
+def delete_prd(prd_id: int, c: Ctx = Depends(need("lead"))) -> dict:
+    rec = _need_prd(c, prd_id)
+    if any(j.get("key") for j in rec.jira):
+        raise HTTPException(status_code=409, detail="This PRD already has Jira tickets, so it can't be deleted here.")
+    store.delete_prd(c.ws_id, prd_id)
+    store.log(c.ws_id, c.name, "prd.deleted", rec.title)
+    return {"deleted": prd_id}
 
 
-@app.get("/api/prds/{prd_id}/plan", tags=["prd"])
-def plan(prd_id: int) -> dict:
-    """Dependency check, critical path and sprint schedule for the current assignments."""
-    rec = _require_prd(prd_id)
-    if not rec.tasks:
-        raise HTTPException(status_code=400, detail="No tasks yet — run /extract first")
-    check = validate_dependencies(rec.tasks)
-    if not check["ok"]:
-        return {"dependencies": check, "critical_path": None, "schedule": None}
-    return {
-        "dependencies": check,
-        "critical_path": critical_path(rec.tasks),
-        "schedule": schedule_sprints(rec.tasks, store.developers, rec.assignments),
-    }
-
-
-@app.get("/api/prds/{prd_id}", tags=["prd"])
-def get_prd(prd_id: int) -> dict:
-    """Step 5: the review view (tasks + suggested allocation + balance)."""
-    return _view(_require_prd(prd_id))
-
-
-@app.put("/api/prds/{prd_id}/assignments/{task_id}", tags=["prd"])
-def edit_assignment(prd_id: int, task_id: str, body: AssignmentOverride) -> dict:
-    """Step 6: Team Lead reassigns a task (human-in-the-loop)."""
-    rec = _require_prd(prd_id)
-    if task_id not in rec.assignments:
-        raise HTTPException(status_code=404, detail=f"Task {task_id} not in PRD {prd_id}")
-    if body.developer_id is not None and store.dev_by_id(body.developer_id) is None:
-        raise HTTPException(status_code=400, detail=f"Unknown developer {body.developer_id}")
-    if body.developer_id is not None and rec.assignments.get(task_id) != body.developer_id:
-        task = next(t for t in rec.tasks if t.id == task_id)
-        store.add_override(rec.id, task_id, task_text(task), body.developer_id)  # remember the lead's choice
-    rec.assignments[task_id] = body.developer_id
+@app.post("/api/prds/{prd_id}/extract", tags=["prds"])
+def extract(prd_id: int, c: Ctx = Depends(need("lead")), slm=Depends(slm_dep)) -> dict:
+    """The AI reads the PRD and turns it into tasks (replacing any earlier extraction)."""
+    rec = _need_prd(c, prd_id)
+    if any(j.get("key") for j in rec.jira):
+        raise HTTPException(status_code=409, detail="This PRD already has Jira tickets. Re-extracting would replace its tasks and leave those tickets orphaned.")
+    try:
+        task_list = slm.extract_tasks(rec.content)
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"The AI could not read this PRD: {str(e)[:200]}")
+    rec.tasks = normalize_roles(task_list.tasks, c.ws["settings"]["roles"])
+    rec.assignments = {t.id: None for t in rec.tasks}
+    rec.reasons, rec.approved, rec.jira, rec.links = {}, False, [], []
     store.save(rec)
-    return _view(rec)
+    store.log(c.ws_id, c.name, "prd.extracted", f"{rec.title}: {len(rec.tasks)} tasks")
+    return _prd_view(rec)
 
 
-@app.get("/api/learning", tags=["learning"])
-def learning_summary() -> dict:
-    """What the system has learned from the Team Lead's overrides so far."""
-    overrides = store.list_overrides()
-    names = {d.id: d.name for d in store.developers}
-    per_dev: dict[str, int] = {}
-    for o in overrides:
-        per_dev[names.get(o["developer_id"], o["developer_id"])] = per_dev.get(names.get(o["developer_id"], o["developer_id"]), 0) + 1
-    return {"n_overrides": len(overrides), "per_developer": per_dev}
+@app.put("/api/prds/{prd_id}/tasks/{task_id}/status", tags=["prds"])
+def set_status(prd_id: int, task_id: str, body: StatusIn, c: Ctx = Depends(need("member"))) -> dict:
+    rec = _need_prd(c, prd_id)
+    task = next((t for t in rec.tasks if t.id == task_id), None)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    if c.role == "member":  # members may only update tasks assigned to them
+        owner = rec.assignments.get(task_id)
+        mine = {str(m["id"]) for m in store.list_team(c.ws_id) if m["user_id"] == c.user["id"]}
+        if owner not in mine:
+            raise HTTPException(status_code=403, detail="You can only update tasks assigned to you.")
+    task.status = body.status
+    store.save(rec)
+    return {"task_id": task_id, "status": task.status}
 
 
-@app.delete("/api/learning", tags=["learning"])
-def reset_learning() -> dict:
-    store.clear_overrides()
-    return {"cleared": True}
+# ---- board, assignment, plan, sync
+def _project_prds(c: Ctx, project_id: int):
+    return _need_project(c, project_id), store.list_prds(c.ws_id, project_id)
 
 
-@app.post("/api/portfolio/allocate", tags=["portfolio"])
-def allocate_portfolio(body: PortfolioIn) -> dict:
-    """Allocate the tasks of several PRDs together so the whole team stays balanced."""
-    recs = [_require_prd(i) for i in body.prd_ids]
-    if any(not r.tasks for r in recs):
-        raise HTTPException(status_code=400, detail="Every PRD needs extracted tasks first")
-    # Task ids repeat across PRDs (BE-001 ...), so namespace them for the joint solve.
-    combined: list[Task] = []
+@app.get("/api/projects/{project_id}/board", tags=["board"])
+def board(project_id: int, c: Ctx = Depends(ctx)) -> dict:
+    p, recs = _project_prds(c, project_id)
+    return {"project": {"id": p["id"], "name": p["name"]}, **build_board(c.ws, p, recs)}
+
+
+@app.post("/api/projects/{project_id}/auto-assign", tags=["board"])
+def auto(project_id: int, body: AutoAssignIn = AutoAssignIn(), c: Ctx = Depends(need("lead"))) -> dict:
+    p, recs = _project_prds(c, project_id)
+    result = auto_assign(c.ws, p, recs, body.scope)
+    store.log(c.ws_id, c.name, "project.auto_assigned", f"{p['name']} ({body.scope}): {result['assigned']} assigned")
+    return {**result, "board": board(project_id, c)}
+
+
+@app.put("/api/projects/{project_id}/assign", tags=["board"])
+def assign(project_id: int, body: AssignIn, c: Ctx = Depends(need("lead"))) -> dict:
+    """Move a task to a person (or back to Unassigned). Remembers the choice to learn from it."""
+    p, recs = _project_prds(c, project_id)
+    rec = next((r for r in recs if r.id == body.prd_id), None)
+    task = next((t for t in rec.tasks if t.id == body.task_id), None) if rec else None
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found in this project.")
+    devs = {d.id: d for d in project_devs(c.ws, p)}
+    if body.member_id is not None and body.member_id not in devs:
+        raise HTTPException(status_code=400, detail="That person isn't on this project's team.")
+    previous = rec.assignments.get(task.id)
+    rec.assignments[task.id] = body.member_id
+    if body.member_id:
+        d = devs[body.member_id]
+        rec.reasons[task.id] = "Assigned by hand." + ("" if d.role == task.type else f" Note: this is a {task.type} task and {d.name} is a {d.role}.")
+        if previous != body.member_id:
+            store.add_override(c.ws_id, task_text(task), body.member_id)
+    else:
+        rec.reasons.pop(task.id, None)
+    store.save(rec)
+    store.log(c.ws_id, c.name, "task.assigned", f"{task.title} -> {devs[body.member_id].name if body.member_id else 'unassigned'}")
+    return {"board": board(project_id, c),
+            "role_mismatch": bool(body.member_id and devs[body.member_id].role != task.type)}
+
+
+@app.get("/api/projects/{project_id}/plan", tags=["board"])
+def plan(project_id: int, c: Ctx = Depends(ctx)) -> dict:
+    p, recs = _project_prds(c, project_id)
+    return build_plan(c.ws, p, recs)
+
+
+@app.post("/api/projects/{project_id}/sync-jira", tags=["board"])
+def sync_jira(project_id: int, c: Ctx = Depends(need("lead")), jira: JiraAdapter = Depends(jira_dep)) -> dict:
+    """Create Jira tickets for tasks that don't have one yet (safe to press again)."""
+    p, recs = _project_prds(c, project_id)
+    if not any(r.tasks for r in recs):
+        raise HTTPException(status_code=400, detail="There are no tasks to send yet.")
+    totals = {"created": 0, "already_synced": 0, "errors": []}
     for r in recs:
+        if r.tasks:
+            out = sync_prd(r, c.ws, jira)
+            totals["created"] += out["created"]
+            totals["already_synced"] += out["already_synced"]
+            totals["errors"] += out["errors"]
+    totals["demo_mode"] = not isinstance(jira, RealJira)
+    store.log(c.ws_id, c.name, "project.synced_to_jira", f"{p['name']}: {totals['created']} created")
+    return {**totals, "board": board(project_id, c)}
+
+
+# ================================================================ my tasks
+@app.get("/api/me/tasks", tags=["me"])
+def my_tasks(c: Ctx = Depends(ctx)) -> dict:
+    mine = {str(m["id"]): m for m in store.list_team(c.ws_id) if m["user_id"] == c.user["id"]}
+    projects = {p["id"]: p for p in store.list_projects(c.ws_id)}
+    out = []
+    for r in store.list_prds(c.ws_id):
         for t in r.tasks:
-            combined.append(t.model_copy(update={
-                "id": f"{r.id}:{t.id}",
-                "dependencies": [f"{r.id}:{d}" for d in t.dependencies],
-            }))
-    devs = store.developers
-    result = METHODS[body.method](combined, devs)
-    chosen = {a.task_id: a.developer_id for a in result.assignments}
-    for r in recs:
-        r.assignments = {t.id: chosen.get(f"{r.id}:{t.id}") for t in r.tasks}
-        store.save(r)
-    return {
-        "method": body.method,
-        "prd_ids": body.prd_ids,
-        "n_tasks": len(combined),
-        "loads": [l.model_dump() for l in result.loads],
-        "stats": load_balance_stats(result),
-        "unassigned": [t for t in result.unassigned_task_ids],
-    }
-
-
-@app.post("/api/prds/{prd_id}/approve", tags=["prd"])
-def approve(prd_id: int, jira: JiraAdapter = Depends(jira_dep)) -> dict:
-    """Step 7: create a Jira issue per task, assign it, and link dependent issues."""
-    rec = _require_prd(prd_id)
-    if not rec.tasks:
-        raise HTTPException(status_code=400, detail="Nothing to approve — extract & allocate first")
-    devs = {d.id: d for d in store.developers}
-    rec.jira = []
-    key_of: dict[str, str] = {}
-    for t in rec.tasks:
-        dev = devs.get(rec.assignments.get(t.id))
-        try:
-            created = jira.create_issue(
-                summary=t.title,
-                description=_issue_description(t, dev.name if dev else None),
-                assignee_account_id=dev.jira_account_id if dev else None,
-                labels=[t.type.value.lower(), f"prd-{rec.id}"],
-            )
-            key_of[t.id] = created["key"]
-            rec.jira.append({"task_id": t.id, "key": created["key"], "id": created["id"],
-                             "assignee": dev.name if dev else None,
-                             "assigned_in_jira": bool(dev and dev.jira_account_id), "error": None})
-        except Exception as e:
-            rec.jira.append({"task_id": t.id, "key": None, "id": None,
-                             "assignee": dev.name if dev else None,
-                             "assigned_in_jira": False, "error": str(e)})
-    # Dependency links: prerequisite "blocks" the dependent task.
-    for t in rec.tasks:
-        for dep in t.dependencies:
-            if dep in key_of and t.id in key_of:
-                try:
-                    jira.link_issues(blocker_key=key_of[dep], blocked_key=key_of[t.id])
-                except Exception:
-                    pass  # linking is best-effort; the tickets themselves already exist
-    rec.approved = True
-    store.save(rec)
-    return _view(rec)
+            if r.assignments.get(t.id) in mine:
+                out.append({"prd_id": r.id, "task_id": t.id, "title": t.title, "description": t.description,
+                            "acceptance_criteria": t.acceptance_criteria, "status": t.status, "type": t.type,
+                            "priority": t.priority.value, "size": SIZE_LABEL[t.estimated_effort.value],
+                            "days": round(t.points * dpp(c.ws), 1), "project": projects[r.project_id]["name"],
+                            "prd_title": r.title,
+                            "jira_key": next((j["key"] for j in r.jira if j["task_id"] == t.id and j.get("key")), None)})
+    return {"linked": bool(mine), "tasks": out}

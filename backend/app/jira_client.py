@@ -136,6 +136,15 @@ class RealJira:
         if resp.status_code >= 300:
             raise RuntimeError(f"Jira link {resp.status_code}: {resp.text[:300]}")
 
+    def check(self) -> dict:
+        """Verify the credentials and list the projects this account can create tickets in."""
+        me = self._client.get(f"{self.base_url}/rest/api/3/myself", headers=self._headers)
+        if me.status_code >= 300:
+            raise RuntimeError(f"Jira said {me.status_code}: could not sign in with these credentials")
+        pr = self._client.get(f"{self.base_url}/rest/api/3/project/search", headers=self._headers)
+        projects = [{"key": p["key"], "name": p["name"]} for p in pr.json().get("values", [])] if pr.status_code < 300 else []
+        return {"user": me.json().get("displayName", ""), "projects": projects}
+
     def find_account_id(self, query: str) -> Optional[str]:
         """Search users by name/email fragment and return the first accountId."""
         resp = self._client.get(
@@ -149,8 +158,15 @@ class RealJira:
         return users[0]["accountId"] if users else None
 
 
-def get_jira_adapter() -> JiraAdapter:
-    """RealJira when fully configured, else MockJira (keeps the demo alive offline)."""
-    if settings.jira_base_url and settings.jira_api_token and settings.jira_email:
-        return RealJira()
-    return MockJira(project_key=settings.jira_project_key or "DEMO")
+def get_jira_adapter(cfg: Optional[dict] = None) -> JiraAdapter:
+    """RealJira when fully configured, else MockJira (keeps the demo alive offline).
+
+    `cfg` is a workspace's Jira settings: {base_url, email, token (plain), project_key}.
+    Without it the legacy environment variables are used."""
+    if cfg is None:
+        cfg = {"base_url": settings.jira_base_url, "email": settings.jira_email,
+               "token": settings.jira_api_token, "project_key": settings.jira_project_key}
+    if cfg.get("base_url") and cfg.get("token") and cfg.get("email") and cfg.get("project_key"):
+        return RealJira(base_url=cfg["base_url"], email=cfg["email"], api_token=cfg["token"],
+                        project_key=cfg["project_key"])
+    return MockJira(project_key=cfg.get("project_key") or "DEMO")

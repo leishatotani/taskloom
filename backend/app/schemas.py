@@ -9,14 +9,23 @@ from __future__ import annotations
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class DevType(str, Enum):
-    """Discipline a task needs / a developer works in."""
+    """Built-in role names. Roles are configurable per workspace, so Task.type / Developer.role
+    are plain strings; this enum only provides the default names."""
     frontend = "Frontend"
     backend = "Backend"
     devops = "DevOps"
+
+
+DEFAULT_ROLES: list[str] = ["Frontend", "Backend", "DevOps", "QA", "Design"]
+
+
+def _plain(v):
+    """Enum member -> its plain string value (so str(role) is always the role name)."""
+    return v.value if isinstance(v, Enum) else v
 
 
 class Priority(str, Enum):
@@ -46,7 +55,8 @@ class Task(BaseModel):
     id: str = Field(..., description="Stable unique id, e.g. BE-001")
     title: str = Field(..., max_length=200)
     description: str = ""
-    type: DevType
+    type: str  # a role name from the workspace's role list
+    status: str = "todo"  # todo | doing | done
     priority: Priority = Priority.medium
     estimated_effort: Effort = Effort.m
     dependencies: list[str] = Field(default_factory=list, description="ids of prerequisite tasks")
@@ -54,6 +64,11 @@ class Task(BaseModel):
     source_requirement: Optional[str] = Field(
         default=None, description="PRD section/quote this task derives from"
     )
+
+    @field_validator("type", mode="before")
+    @classmethod
+    def _type_plain(cls, v):
+        return _plain(v)
 
     @property
     def points(self) -> int:
@@ -72,9 +87,15 @@ class Developer(BaseModel):
     """A team member available for allocation."""
     id: str
     name: str
-    role: DevType
+    role: str
     capacity_points: int = Field(default=20, ge=0, description="Sprint capacity in effort points")
     jira_account_id: Optional[str] = Field(default=None, description="Jira accountId, used to assign tickets")
+    skills: list[str] = Field(default_factory=list)
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _role_plain(cls, v):
+        return _plain(v)
 
 
 class Assignment(BaseModel):
@@ -86,7 +107,7 @@ class Assignment(BaseModel):
 class DevLoad(BaseModel):
     developer_id: str
     name: str
-    role: DevType
+    role: str
     assigned_points: int
     task_count: int
 

@@ -19,7 +19,7 @@ into a complete list of concrete, independently-assignable engineering tasks.
 
 Rules:
 - Every task must be actionable within one sprint and grounded in the PRD (do not invent scope).
-- Tag each task's `type` as exactly one of: Frontend, Backend, DevOps.
+- Tag each task's `type` as exactly one of: {roles}.
 - Split a requirement into multiple tasks when it spans layers (e.g. an API + its UI + its deploy).
 - Fill `dependencies` with the ids of prerequisite tasks (use the ids you assign, e.g. "BE-001").
 - Give a coarse `estimated_effort` t-shirt size (XS, S, M, L, XL) and a `priority` (Low, Medium, High, Critical).
@@ -27,15 +27,18 @@ Rules:
 - Return ONLY JSON matching the provided schema."""
 
 
-def build_task_schema() -> dict:
-    """JSON schema for LM Studio `response_format` (inline enums for local-backend robustness)."""
+DEFAULT_TASK_ROLES = ["Frontend", "Backend", "DevOps"]
+
+
+def build_task_schema(roles: Optional[list[str]] = None) -> dict:
+    """JSON schema for the model's `response_format` (inline enums for local-backend robustness)."""
     task = {
         "type": "object",
         "properties": {
             "id": {"type": "string"},
             "title": {"type": "string"},
             "description": {"type": "string"},
-            "type": {"type": "string", "enum": ["Frontend", "Backend", "DevOps"]},
+            "type": {"type": "string", "enum": list(roles or DEFAULT_TASK_ROLES)},
             "priority": {"type": "string", "enum": ["Low", "Medium", "High", "Critical"]},
             "estimated_effort": {"type": "string", "enum": ["XS", "S", "M", "L", "XL"]},
             "dependencies": {"type": "array", "items": {"type": "string"}},
@@ -62,9 +65,13 @@ def build_task_schema() -> dict:
 
 
 class SLMClient:
-    """Wraps the LM Studio OpenAI-compatible endpoint for PRD -> TaskList extraction."""
+    """Wraps an OpenAI-compatible endpoint (Ollama / LM Studio) for PRD -> TaskList extraction."""
 
-    def __init__(self, client: Optional[Any] = None, model: Optional[str] = None):
+    roles: list[str] = DEFAULT_TASK_ROLES  # overridden per workspace
+
+    def __init__(self, client: Optional[Any] = None, model: Optional[str] = None,
+                 base_url: Optional[str] = None, roles: Optional[list[str]] = None):
+        self.roles = list(roles or DEFAULT_TASK_ROLES)
         if client is not None:
             self._client = client
         else:
@@ -72,8 +79,9 @@ class SLMClient:
             from openai import OpenAI
 
             self._client = OpenAI(
-                base_url=settings.lm_studio_base_url,
+                base_url=base_url or settings.lm_studio_base_url,
                 api_key=settings.lm_studio_api_key,
+                timeout=240.0,
             )
         self.model = model or settings.lm_model_id
 
@@ -83,22 +91,26 @@ class SLMClient:
             model=self.model,
             messages=messages,
             temperature=0.2,
-            response_format=build_task_schema(),
+            response_format=build_task_schema(self.roles),
         )
         return resp.choices[0].message.content
 
     def _extract_chunk(self, prd_text: str, max_retries: int) -> TaskList:
         """Extract tasks from one chunk, validating against the schema and repairing on failure."""
         messages: list[dict] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": SYSTEM_PROMPT.replace("{roles}", ", ".join(self.roles))},
             {"role": "user", "content": prd_text},
         ]
         last_err: Optional[Exception] = None
         for _attempt in range(max_retries + 1):
             raw = self._complete(messages)
             try:
-                return TaskList.model_validate_json(raw)
-            except ValidationError as err:
+                parsed = TaskList.model_validate_json(raw)
+                bad = sorted({t.type for t in parsed.tasks if t.type not in self.roles})
+                if bad:
+                    raise ValueError(f"unknown role(s) {bad}; use only: {', '.join(self.roles)}")
+                return parsed
+            except (ValidationError, ValueError) as err:
                 last_err = err
                 messages += [
                     {"role": "assistant", "content": raw},
@@ -155,16 +167,22 @@ class MockSLMClient(SLMClient):
     def __init__(self):
         self._client = object()
         self.model = "mock-slm"
+        self.roles = list(DEFAULT_TASK_ROLES)
 
     def extract_tasks(self, prd_text: str, max_retries: int = 2) -> TaskList:
         return TaskList.model_validate(_SAMPLE_TASKS)
 
 
-def get_slm_client():
-    """Pick the extractor: SLM_MODE = llm | rules | mock (defaults from USE_MOCK_SLM)."""
-    mode = settings.slm_mode or ("mock" if settings.use_mock_slm else "llm")
+def get_slm_client(ai: Optional[dict] = None, roles: Optional[list[str]] = None):
+    """Pick the extractor from a workspace's AI settings: mode = llm | rules | mock.
+
+    Without settings it falls back to the SLM_MODE / USE_MOCK_SLM environment variables."""
+    if ai is None:
+        mode = settings.slm_mode or ("mock" if settings.use_mock_slm else "llm")
+        ai = {"mode": mode}
+    mode = ai.get("mode", "rules")
     if mode == "mock":
         return MockSLMClient()
     if mode == "rules":
         return RuleBasedExtractor()
-    return SLMClient()
+    return SLMClient(model=ai.get("model") or None, base_url=ai.get("base_url") or None, roles=roles)
