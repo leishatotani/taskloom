@@ -11,6 +11,7 @@ from typing import Any, Optional
 from pydantic import ValidationError
 
 from app.config import settings
+from app.extraction import RuleBasedExtractor, merge_task_lists, sanitize_tasks, split_prd
 from app.schemas import TaskList
 
 SYSTEM_PROMPT = """You are a senior tech lead. Convert the Product Requirements Document (PRD) \
@@ -86,8 +87,8 @@ class SLMClient:
         )
         return resp.choices[0].message.content
 
-    def extract_tasks(self, prd_text: str, max_retries: int = 2) -> TaskList:
-        """Extract tasks, validating against the schema and repairing on failure."""
+    def _extract_chunk(self, prd_text: str, max_retries: int) -> TaskList:
+        """Extract tasks from one chunk, validating against the schema and repairing on failure."""
         messages: list[dict] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": prd_text},
@@ -106,6 +107,15 @@ class SLMClient:
         raise ValueError(
             f"SLM failed to produce schema-valid output after {max_retries + 1} attempts: {last_err}"
         )
+
+    def extract_tasks(self, prd_text: str, max_retries: int = 2) -> TaskList:
+        """Chunk long PRDs, extract each chunk, merge, then repair small model mistakes."""
+        chunks = split_prd(prd_text)
+        if len(chunks) == 1:
+            tasks, _ = sanitize_tasks(self._extract_chunk(chunks[0], max_retries).tasks)
+            return TaskList(tasks=tasks)
+        parts = [self._extract_chunk(c, max_retries).tasks for c in chunks]
+        return TaskList(tasks=merge_task_lists(parts))
 
 
 # A realistic canned extraction (user-auth feature) for offline demos / tests.
@@ -150,8 +160,11 @@ class MockSLMClient(SLMClient):
         return TaskList.model_validate(_SAMPLE_TASKS)
 
 
-def get_slm_client() -> SLMClient:
-    """MockSLMClient when USE_MOCK_SLM is set, else the real LM Studio client."""
-    if settings.use_mock_slm:
+def get_slm_client():
+    """Pick the extractor: SLM_MODE = llm | rules | mock (defaults from USE_MOCK_SLM)."""
+    mode = settings.slm_mode or ("mock" if settings.use_mock_slm else "llm")
+    if mode == "mock":
         return MockSLMClient()
+    if mode == "rules":
+        return RuleBasedExtractor()
     return SLMClient()

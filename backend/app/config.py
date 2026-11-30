@@ -47,6 +47,8 @@ class Settings(BaseSettings):
 
     # --- Demo / offline safety nets ---
     use_mock_slm: bool = False           # if true, extraction returns canned tasks (no LM Studio)
+    # llm = local model via LM Studio/Ollama, rules = offline keyword extractor, mock = fixed demo tasks
+    slm_mode: str = ""
 
 
 settings = Settings()
