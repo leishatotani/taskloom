@@ -33,7 +33,7 @@ services:
       # --- Optional: real local model on the host (Ollama) ---
       # SLM_MODE: "llm"
       # LM_STUDIO_BASE_URL: "http://host.docker.internal:11434/v1"
-      # LM_MODEL_ID: "llama3.2:3b"
+      # LM_MODEL_ID: "qwen2.5:3b"
       # --- Optional: real Jira write-back ---
       # JIRA_BASE_URL: "https://designprojectminor.atlassian.net"
       # JIRA_EMAIL: "you@example.com"

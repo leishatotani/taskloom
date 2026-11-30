@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     # --- LM Studio (local, OpenAI-compatible) ---
     lm_studio_base_url: str = "http://localhost:1234/v1"
     lm_studio_api_key: str = "lm-studio"  # placeholder; LM Studio ignores it
-    lm_model_id: str = "phi-4-mini-instruct"  # 3-4B fits this CPU-bound machine (see docs/hardware-profile.md)
+    lm_model_id: str = "qwen2.5:3b"  # best type accuracy/precision of the models compared (docs/EVALUATION.md)
 
     # --- Jira Cloud REST API v3 ---
     jira_base_url: str = ""              # https://<your-domain>.atlassian.net

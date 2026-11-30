@@ -40,8 +40,8 @@ Open http://localhost:3000. (If `eslint.config.txt` / `postcss.config.txt` still
 
 ## Use a real local model (Ollama)
 ```
-ollama pull llama3.2:3b
-SLM_MODE=llm LM_STUDIO_BASE_URL=http://localhost:11434/v1 LM_MODEL_ID=llama3.2:3b \
+ollama pull qwen2.5:3b
+SLM_MODE=llm LM_STUDIO_BASE_URL=http://localhost:11434/v1 LM_MODEL_ID=qwen2.5:3b \
   python -m uvicorn app.main:app --app-dir backend --port 8000
 ```
 LM Studio works the same way (`http://localhost:1234/v1`).
