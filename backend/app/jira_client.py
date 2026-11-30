@@ -41,6 +41,14 @@ class JiraAdapter(Protocol):
     ) -> dict:
         ...
 
+    def link_issues(self, blocker_key: str, blocked_key: str) -> None:
+        """Record that `blocker_key` must be done before `blocked_key`."""
+        ...
+
+    def find_account_id(self, query: str) -> Optional[str]:
+        """Look up a Jira accountId from a name or email fragment."""
+        ...
+
 
 class MockJira:
     """Offline stand-in: hands out fake keys and records calls. Demo/test safety net."""
@@ -48,6 +56,7 @@ class MockJira:
     def __init__(self, project_key: str = "DEMO"):
         self.project_key = project_key
         self.created: list[dict] = []
+        self.links: list[tuple[str, str]] = []
 
     def create_issue(self, summary, description, *, issue_type="Task",
                      assignee_account_id=None, labels=None) -> dict:
@@ -62,6 +71,12 @@ class MockJira:
         }
         self.created.append(record)
         return {"id": record["id"], "key": record["key"]}
+
+    def link_issues(self, blocker_key: str, blocked_key: str) -> None:
+        self.links.append((blocker_key, blocked_key))
+
+    def find_account_id(self, query: str) -> Optional[str]:
+        return f"mock-account-{query.lower().replace(' ', '-')}" if query else None
 
 
 class RealJira:
@@ -104,6 +119,32 @@ class RealJira:
             raise RuntimeError(f"Jira {resp.status_code}: {resp.text[:500]}")
         data = resp.json()
         return {"id": data["id"], "key": data["key"]}
+
+    def link_issues(self, blocker_key: str, blocked_key: str) -> None:
+        """Create a 'Blocks' link: blocker_key blocks blocked_key."""
+        resp = self._client.post(
+            f"{self.base_url}/rest/api/3/issueLink",
+            headers=self._headers,
+            json={
+                "type": {"name": "Blocks"},
+                "inwardIssue": {"key": blocked_key},   # "is blocked by"
+                "outwardIssue": {"key": blocker_key},  # "blocks"
+            },
+        )
+        if resp.status_code >= 300:
+            raise RuntimeError(f"Jira link {resp.status_code}: {resp.text[:300]}")
+
+    def find_account_id(self, query: str) -> Optional[str]:
+        """Search users by name/email fragment and return the first accountId."""
+        resp = self._client.get(
+            f"{self.base_url}/rest/api/3/user/search",
+            headers=self._headers,
+            params={"query": query},
+        )
+        if resp.status_code >= 300:
+            raise RuntimeError(f"Jira user search {resp.status_code}: {resp.text[:300]}")
+        users = [u for u in resp.json() if u.get("accountType", "atlassian") == "atlassian"]
+        return users[0]["accountId"] if users else None
 
 
 def get_jira_adapter() -> JiraAdapter:
