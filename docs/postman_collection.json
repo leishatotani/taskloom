@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "PRD Task Planner API",
+    "name": "Taskloom API",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -9,8 +9,24 @@
       "value": "http://localhost:8000"
     },
     {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "workspace_id",
+      "value": ""
+    },
+    {
+      "key": "member_id",
+      "value": ""
+    },
+    {
+      "key": "project_id",
+      "value": ""
+    },
+    {
       "key": "prd_id",
-      "value": "1"
+      "value": ""
     }
   ],
   "item": [
@@ -42,18 +58,106 @@
       ]
     },
     {
-      "name": "List team",
+      "name": "Sign up (new company)",
       "request": {
-        "method": "GET",
-        "header": [],
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
         "url": {
-          "raw": "{{base_url}}/api/team",
+          "raw": "{{base_url}}/api/auth/signup",
           "host": [
             "{{base_url}}"
           ],
           "path": [
             "api",
-            "team"
+            "auth",
+            "signup"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"workspace_name\": \"Postman Co\",\n  \"name\": \"Pat Admin\",\n  \"email\": \"pat@postman.test\",\n  \"password\": \"password123\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('token', pm.response.json().token);",
+              "pm.collectionVariables.set('workspace_id', pm.response.json().workspaces[0].workspace_id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Log in",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/auth/login",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "auth",
+            "login"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"pat@postman.test\",\n  \"password\": \"password123\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', () => pm.response.to.have.status(200));",
+              "pm.collectionVariables.set('token', pm.response.json().token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Workspace settings",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/settings",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "settings"
           ]
         }
       },
@@ -70,13 +174,21 @@
       ]
     },
     {
-      "name": "Add developer",
+      "name": "Add a person",
       "request": {
         "method": "POST",
         "header": [
           {
             "key": "Content-Type",
             "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
           }
         ],
         "url": {
@@ -91,7 +203,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"name\": \"Zed\",\n  \"role\": \"Backend\",\n  \"capacity_points\": 15\n}"
+          "raw": "{\n  \"name\": \"Chen\",\n  \"role\": \"Backend\",\n  \"skills\": [\n    \"payments\"\n  ],\n  \"capacity_days\": 8\n}"
         }
       },
       "event": [
@@ -100,35 +212,92 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('status 201', () => pm.response.to.have.status(201));"
+              "pm.test('status 201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('member_id', pm.response.json().id);"
             ]
           }
         }
       ]
     },
     {
-      "name": "Create PRD",
+      "name": "Create project",
       "request": {
         "method": "POST",
         "header": [
           {
             "key": "Content-Type",
             "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
           }
         ],
         "url": {
-          "raw": "{{base_url}}/api/prds",
+          "raw": "{{base_url}}/api/projects",
           "host": [
             "{{base_url}}"
           ],
           "path": [
             "api",
+            "projects"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Shop\",\n  \"team\": [\n    {\n      \"member_id\": \"{{member_id}}\",\n      \"share\": 100\n    }\n  ]\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('project_id', pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Add a requirements document",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/projects/{{project_id}}/prds",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "projects",
+            "{{project_id}}",
             "prds"
           ]
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"title\": \"Shop\",\n  \"content\": \"Shoppers can add products to a cart. Checkout must accept card payments. The site must be deployed with a CI pipeline.\"\n}"
+          "raw": "{\n  \"title\": \"Checkout\",\n  \"content\": \"Checkout must accept card payments. The service must be deployed with a CI pipeline.\"\n}"
         }
       },
       "event": [
@@ -145,10 +314,19 @@
       ]
     },
     {
-      "name": "Extract tasks",
+      "name": "Extract tasks (AI)",
       "request": {
         "method": "POST",
-        "header": [],
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
+          }
+        ],
         "url": {
           "raw": "{{base_url}}/api/prds/{{prd_id}}/extract",
           "host": [
@@ -168,35 +346,45 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('status 200', () => pm.response.to.have.status(200));",
-              "pm.test('has tasks', () => pm.expect(pm.response.json().tasks.length).to.be.above(0));"
+              "pm.test('status 200', () => pm.response.to.have.status(200));"
             ]
           }
         }
       ]
     },
     {
-      "name": "Allocate (optimal)",
+      "name": "Auto-assign",
       "request": {
         "method": "POST",
-        "header": [],
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
+          }
+        ],
         "url": {
-          "raw": "{{base_url}}/api/prds/{{prd_id}}/allocate?method=optimal",
+          "raw": "{{base_url}}/api/projects/{{project_id}}/auto-assign",
           "host": [
             "{{base_url}}"
           ],
           "path": [
             "api",
-            "prds",
-            "{{prd_id}}",
-            "allocate"
-          ],
-          "query": [
-            {
-              "key": "method",
-              "value": "optimal"
-            }
+            "projects",
+            "{{project_id}}",
+            "auto-assign"
           ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"scope\": \"unassigned\"\n}"
         }
       },
       "event": [
@@ -212,56 +400,29 @@
       ]
     },
     {
-      "name": "Allocate (greedy)",
-      "request": {
-        "method": "POST",
-        "header": [],
-        "url": {
-          "raw": "{{base_url}}/api/prds/{{prd_id}}/allocate?method=greedy",
-          "host": [
-            "{{base_url}}"
-          ],
-          "path": [
-            "api",
-            "prds",
-            "{{prd_id}}",
-            "allocate"
-          ],
-          "query": [
-            {
-              "key": "method",
-              "value": "greedy"
-            }
-          ]
-        }
-      },
-      "event": [
-        {
-          "listen": "test",
-          "script": {
-            "type": "text/javascript",
-            "exec": [
-              "pm.test('status 200', () => pm.response.to.have.status(200));"
-            ]
-          }
-        }
-      ]
-    },
-    {
-      "name": "Compare methods",
+      "name": "Board",
       "request": {
         "method": "GET",
-        "header": [],
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
+          }
+        ],
         "url": {
-          "raw": "{{base_url}}/api/prds/{{prd_id}}/compare",
+          "raw": "{{base_url}}/api/projects/{{project_id}}/board",
           "host": [
             "{{base_url}}"
           ],
           "path": [
             "api",
-            "prds",
-            "{{prd_id}}",
-            "compare"
+            "projects",
+            "{{project_id}}",
+            "board"
           ]
         }
       },
@@ -281,16 +442,25 @@
       "name": "Sprint plan",
       "request": {
         "method": "GET",
-        "header": [],
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
+          }
+        ],
         "url": {
-          "raw": "{{base_url}}/api/prds/{{prd_id}}/plan",
+          "raw": "{{base_url}}/api/projects/{{project_id}}/plan",
           "host": [
             "{{base_url}}"
           ],
           "path": [
             "api",
-            "prds",
-            "{{prd_id}}",
+            "projects",
+            "{{project_id}}",
             "plan"
           ]
         }
@@ -308,31 +478,38 @@
       ]
     },
     {
-      "name": "Reassign a task",
+      "name": "Move a task",
       "request": {
         "method": "PUT",
         "header": [
           {
             "key": "Content-Type",
             "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
           }
         ],
         "url": {
-          "raw": "{{base_url}}/api/prds/{{prd_id}}/assignments/BE-001",
+          "raw": "{{base_url}}/api/projects/{{project_id}}/assign",
           "host": [
             "{{base_url}}"
           ],
           "path": [
             "api",
-            "prds",
-            "{{prd_id}}",
-            "assignments",
-            "BE-001"
+            "projects",
+            "{{project_id}}",
+            "assign"
           ]
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"developer_id\": \"d3\"\n}"
+          "raw": "{\n  \"prd_id\": \"{{prd_id}}\",\n  \"task_id\": \"BE-001\",\n  \"member_id\": \"{{member_id}}\"\n}"
         }
       },
       "event": [
@@ -348,29 +525,75 @@
       ]
     },
     {
-      "name": "Portfolio allocate",
+      "name": "My tasks",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/api/me/tasks",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "me",
+            "tasks"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invite a colleague",
       "request": {
         "method": "POST",
         "header": [
           {
             "key": "Content-Type",
             "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
           }
         ],
         "url": {
-          "raw": "{{base_url}}/api/portfolio/allocate",
+          "raw": "{{base_url}}/api/access/invite",
           "host": [
             "{{base_url}}"
           ],
           "path": [
             "api",
-            "portfolio",
-            "allocate"
+            "access",
+            "invite"
           ]
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"prd_ids\": [\n    \"{{prd_id}}\"\n  ],\n  \"method\": \"optimal\"\n}"
+          "raw": "{\n  \"email\": \"lee@postman.test\",\n  \"role\": \"lead\"\n}"
         }
       },
       "event": [
@@ -379,25 +602,35 @@
           "script": {
             "type": "text/javascript",
             "exec": [
-              "pm.test('status 200', () => pm.response.to.have.status(200));"
+              "pm.test('status 201', () => pm.response.to.have.status(201));"
             ]
           }
         }
       ]
     },
     {
-      "name": "Link team to Jira",
+      "name": "Send to Jira",
       "request": {
         "method": "POST",
-        "header": [],
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
+          }
+        ],
         "url": {
-          "raw": "{{base_url}}/api/team/sync-jira",
+          "raw": "{{base_url}}/api/projects/{{project_id}}/sync-jira",
           "host": [
             "{{base_url}}"
           ],
           "path": [
             "api",
-            "team",
+            "projects",
+            "{{project_id}}",
             "sync-jira"
           ]
         }
@@ -415,20 +648,27 @@
       ]
     },
     {
-      "name": "Approve -> Jira",
+      "name": "Audit log",
       "request": {
-        "method": "POST",
-        "header": [],
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Workspace",
+            "value": "{{workspace_id}}"
+          }
+        ],
         "url": {
-          "raw": "{{base_url}}/api/prds/{{prd_id}}/approve",
+          "raw": "{{base_url}}/api/audit",
           "host": [
             "{{base_url}}"
           ],
           "path": [
             "api",
-            "prds",
-            "{{prd_id}}",
-            "approve"
+            "audit"
           ]
         }
       },

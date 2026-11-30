@@ -1,9 +1,11 @@
-# Smart PRD-Based Task Planning & Allocation — one-command demo.
-#   docker compose up --build      then open http://localhost:3000
+# Taskloom: one-command setup.
+#   docker compose up --build        then open http://localhost:3000
+#   docker compose exec backend python scripts/seed_demo.py     (optional: load a demo company)
 #
 # Services: PostgreSQL (data), backend (FastAPI), frontend (Next.js).
-# Default extraction = offline rule-based extractor, so no AI model or Jira is needed.
-# To use a real local model via Ollama on the host:  SLM_MODE=llm  and the two LM_* lines below.
+# AI model, Jira and roles are set per company inside the app (Settings), not here.
+#
+# CHANGE THESE BEFORE ANY REAL USE: APP_SECRET, SUPERADMIN_PASSWORD, and the database password.
 
 services:
   db:
@@ -11,11 +13,11 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: prd_planner
+      POSTGRES_DB: taskloom
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d prd_planner"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d taskloom"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -28,22 +30,19 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: "postgresql+psycopg2://postgres:postgres@db:5432/prd_planner"
-      SLM_MODE: "rules"                 # rules | mock | llm
-      # --- Optional: real local model on the host (Ollama) ---
-      # SLM_MODE: "llm"
-      # LM_STUDIO_BASE_URL: "http://host.docker.internal:11434/v1"
-      # LM_MODEL_ID: "qwen2.5:3b"
-      # --- Optional: real Jira write-back ---
-      # JIRA_BASE_URL: "https://designprojectminor.atlassian.net"
-      # JIRA_EMAIL: "you@example.com"
-      # JIRA_API_TOKEN: "<token>"
-      # JIRA_PROJECT_KEY: "SCRUM"
+      DATABASE_URL: "postgresql+psycopg2://postgres:postgres@db:5432/taskloom"
+      APP_SECRET: "demo-only-change-me-before-real-use"      # signs logins and encrypts saved Jira tokens
+      SUPERADMIN_EMAIL: "super@taskloom.local"               # the platform administrator
+      SUPERADMIN_PASSWORD: "super-pass-123"
     extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - "host.docker.internal:host-gateway"                   # lets the app reach an AI server (Ollama) on your computer
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_BASE: "http://localhost:8000"
+        NEXT_PUBLIC_DEMO_HINTS: "1"                          # one-click demo sign-in buttons; set to 0 for real use
     ports:
       - "3000:3000"
     depends_on:

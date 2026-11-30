@@ -1,0 +1,34 @@
+import puppeteer from "puppeteer-core";
+const WEB = "http://localhost:3000";
+const browser = await puppeteer.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: "new", args: ["--no-sandbox"] });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ok = (n, c, x = "") => console.log(c ? "PASS" : "FAIL", n, x);
+const mk = async () => { const ctx = await browser.createBrowserContext(); const p = await ctx.newPage(); await p.setViewport({ width: 1440, height: 900 }); return p; };
+const fill = (p, sel, v) => p.evaluate((s, val) => { const el = document.querySelector(s); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(el, val); el.dispatchEvent(new Event("input", { bubbles: true })); }, sel, v);
+const click = async (p, l, s = "button,a,[role=tab]") => { await p.evaluate((l, s) => [...document.querySelectorAll(s)].find((e) => e.textContent.trim().startsWith(l))?.click(), l, s); await sleep(600); };
+
+const admin = await mk();
+await admin.goto(WEB + "/login", { waitUntil: "networkidle2" });
+await admin.type("input[type=email]", "admin@northwind.demo"); await admin.type("input[type=password]", "demo-pass-123");
+await click(admin, "Sign in", "button[type=submit]"); await sleep(2000);
+await admin.goto(WEB + "/app/settings", { waitUntil: "networkidle2" }); await sleep(800);
+await click(admin, "Access", "[role=tab]"); await sleep(1000);
+const email = `newlead${Date.now() % 100000}@northwind.demo`;
+await fill(admin, "input[type=email]", email);
+await admin.select("select[class*=w-36]", "lead").catch(() => {});
+await click(admin, "Create invite link", "button[type=submit]"); await sleep(1500);
+const link = await admin.evaluate(() => document.querySelector("code")?.textContent || "");
+ok("admin gets a copyable invite link", link.includes("/invite/"), link.slice(0, 50));
+
+const guest = await mk();
+await guest.goto(link, { waitUntil: "networkidle2" }); await sleep(1000);
+const t1 = await guest.evaluate(() => document.body.innerText);
+ok("invite page names the company and role", t1.includes("Join Northwind Labs") && t1.includes(email));
+await guest.type("input:not([type=password])", "Nia Newlead"); await guest.type("input[type=password]", "password123");
+await click(guest, "Join workspace", "button[type=submit]"); await sleep(2500);
+const t2 = await guest.evaluate(() => document.body.innerText);
+ok("invited person lands in the workspace with the right role", guest.url().includes("/app/projects") && t2.includes("Northwind Labs") && t2.includes("Lead"));
+ok("they can see the shared project", t2.includes("Online Store Revamp"));
+await guest.goto(link, { waitUntil: "networkidle2" }); await sleep(800);
+ok("the link can't be used a second time", (await guest.evaluate(() => document.body.innerText)).includes("can't be used"));
+await browser.close();

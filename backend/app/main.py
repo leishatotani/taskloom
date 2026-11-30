@@ -6,6 +6,7 @@ system extracts tasks from PRDs, balances them across that project team, and syn
 Run from the project root:
     .venv/bin/python -m uvicorn app.main:app --reload --app-dir backend
 """
+from contextlib import asynccontextmanager
 from typing import Literal, Optional
 from urllib.parse import urlparse
 
@@ -25,7 +26,21 @@ from app.security import decrypt, encrypt, hash_password, make_token, verify_pas
 from app.slm import get_slm_client
 from app.store import store
 
-app = FastAPI(title="Taskloom", version="1.0.0")
+def ensure_superadmin() -> None:
+    """Create the platform super admin from SUPERADMIN_EMAIL / SUPERADMIN_PASSWORD (if set)."""
+    if settings.superadmin_email and settings.superadmin_password:
+        if store.get_user_by_email(settings.superadmin_email) is None:
+            store.create_user(settings.superadmin_email, "Platform Admin",
+                              hash_password(settings.superadmin_password), is_superadmin=True)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    ensure_superadmin()
+    yield
+
+
+app = FastAPI(title="Taskloom", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -33,15 +48,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.on_event("startup")
-def ensure_superadmin() -> None:
-    """Create the platform super admin from SUPERADMIN_EMAIL / SUPERADMIN_PASSWORD (if set)."""
-    if settings.superadmin_email and settings.superadmin_password:
-        if store.get_user_by_email(settings.superadmin_email) is None:
-            store.create_user(settings.superadmin_email, "Platform Admin",
-                              hash_password(settings.superadmin_password), is_superadmin=True)
 
 
 # ---------------------------------------------------------------- dependency seams (overridable in tests)
