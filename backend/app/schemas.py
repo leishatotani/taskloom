@@ -74,6 +74,7 @@ class Developer(BaseModel):
     name: str
     role: DevType
     capacity_points: int = Field(default=20, ge=0, description="Sprint capacity in effort points")
+    jira_account_id: Optional[str] = Field(default=None, description="Jira accountId, used to assign tickets")
 
 
 class Assignment(BaseModel):

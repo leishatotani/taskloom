@@ -31,7 +31,8 @@ class Settings(BaseSettings):
     version: str = "0.1.0"
 
     # --- Database (PostgreSQL) ---
-    database_url: str = "postgresql+psycopg2://postgres:postgres@localhost:5432/prd_planner"
+    # SQLite file by default (zero setup); set DATABASE_URL=postgresql+psycopg2://... for PostgreSQL.
+    database_url: str = f"sqlite:///{BASE_DIR / 'data' / 'app.db'}"
 
     # --- LM Studio (local, OpenAI-compatible) ---
     lm_studio_base_url: str = "http://localhost:1234/v1"
