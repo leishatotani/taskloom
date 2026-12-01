@@ -721,15 +721,16 @@ def plan(project_id: int, c: Ctx = Depends(ctx)) -> dict:
 
 @app.post("/api/projects/{project_id}/sync-jira", tags=["board"])
 def sync_jira(project_id: int, c: Ctx = Depends(need("lead")), jira: JiraAdapter = Depends(jira_dep)) -> dict:
-    """Create Jira tickets for tasks that don't have one yet (safe to press again)."""
+    """Create tickets for new tasks and update assignees on tickets already sent (safe to press again)."""
     p, recs = _project_prds(c, project_id)
     if not any(r.tasks for r in recs):
         raise HTTPException(status_code=400, detail="There are no tasks to send yet.")
-    totals = {"created": 0, "already_synced": 0, "errors": []}
+    totals = {"created": 0, "updated": 0, "already_synced": 0, "errors": []}
     for r in recs:
         if r.tasks:
             out = sync_prd(r, c.ws, jira)
             totals["created"] += out["created"]
+            totals["updated"] += out["updated"]
             totals["already_synced"] += out["already_synced"]
             totals["errors"] += out["errors"]
     totals["demo_mode"] = not isinstance(jira, RealJira)

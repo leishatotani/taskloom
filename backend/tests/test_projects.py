@@ -230,3 +230,22 @@ def test_cannot_remove_a_role_people_still_have(admin):
     r = admin.put("/api/settings", {"roles": ["Frontend", "Backend"]})  # DevOps (Esa) would be stranded
     assert r.status_code == 400 and "Esa" in r.json()["detail"]
     assert admin.put("/api/settings", {"roles": ["Frontend", "Backend", "DevOps", "Data"]}).status_code == 200
+
+
+def test_resync_updates_the_assignee_of_tickets_already_sent(admin, jira):
+    ids = make_people(admin)
+    admin.put(f"/api/team/{ids[3]}", {"name": "Devi", "role": "Backend", "skills": [], "capacity_days": 8, "email": "d@acme.com"})
+    store.update_member(admin.ws, ids[3], jira_account_id="acc-devi")
+    pid = make_project(admin, ids)
+    prd = add_prd(admin, pid)
+    admin.post(f"/api/projects/{pid}/sync-jira")                      # tickets created while unassigned
+    assert all(v is None for v in jira.assigned.values()) and len(jira.created) == 5
+    admin.post(f"/api/projects/{pid}/auto-assign", {})                # now people get tasks
+    b = admin.get(f"/api/projects/{pid}/board").json()
+    assert any(c["jira_stale"] for m in b["members"] for c in m["tasks"])   # the board knows tickets are out of date
+    out = admin.post(f"/api/projects/{pid}/sync-jira").json()
+    assert out["created"] == 0 and out["updated"] > 0 and len(jira.created) == 5   # no duplicates, assignees updated
+    assert "acc-devi" in jira.assigned.values()
+    again = admin.post(f"/api/projects/{pid}/sync-jira").json()
+    assert again["updated"] == 0                                       # nothing left to update
+    assert not any(c["jira_stale"] for m in admin.get(f"/api/projects/{pid}/board").json()["members"] for c in m["tasks"])

@@ -64,6 +64,7 @@ def _card(rec: PRDRecord, t: Task, ws: dict, devs_by_role: dict[str, list[Develo
         "priority": t.priority.value, "size": SIZE_LABEL[t.estimated_effort.value],
         "days": round(t.points * dpp(ws), 1), "status": t.status, "dependencies": t.dependencies,
         "reason": rec.reasons.get(t.id, ""), "jira_key": jira["key"] if jira else None,
+        "jira_stale": bool(jira and jira.get("member_id") != rec.assignments.get(t.id)),
         "jira_url": (f"{jira_info(ws)['base_url']}/browse/{jira['key']}" if jira and jira_info(ws)["connected"] else None),
         "eligible_member_ids": [d.id for d in devs_by_role.get(t.type, [])],
     }
@@ -227,20 +228,33 @@ def issue_description(task: Task, ws: dict, person: Optional[str], prd_title: st
 
 
 def sync_prd(rec: PRDRecord, ws: dict, jira: JiraAdapter) -> dict:
-    """Create Jira tickets only for tasks that don't have one yet, then link new dependencies."""
+    """Create tickets for tasks that have none; update the assignee of tickets whose owner changed;
+    then link new dependencies. Safe to run again: nothing is duplicated."""
     members = {str(m["id"]): m for m in store.list_team(ws["id"])}
     done = {j["task_id"]: j for j in rec.jira if j.get("key")}
-    created, errors = 0, []
+    created, updated, errors = 0, 0, []
     for t in rec.tasks:
+        owner = rec.assignments.get(t.id)
+        m = members.get(owner or "")
         if t.id in done:
+            entry = done[t.id]
+            if entry.get("member_id") != owner:  # the lead changed the owner after the ticket was sent
+                try:
+                    account = m["jira_account_id"] if m else None
+                    jira.assign_issue(entry["key"], account)
+                    entry.update({"member_id": owner, "assignee": m["name"] if m else None,
+                                  "assigned_in_jira": bool(account)})
+                    updated += 1
+                except Exception as e:
+                    errors.append({"task_id": t.id, "title": t.title, "error": str(e)[:300]})
             continue
-        m = members.get(rec.assignments.get(t.id) or "")
         try:
             out = jira.create_issue(
                 summary=t.title, description=issue_description(t, ws, m["name"] if m else None, rec.title),
                 assignee_account_id=m["jira_account_id"] if m else None,
                 labels=[t.type.lower().replace(" ", "-"), f"prd-{rec.id}"])
-            done[t.id] = {"task_id": t.id, "key": out["key"], "id": out["id"], "assignee": m["name"] if m else None,
+            done[t.id] = {"task_id": t.id, "key": out["key"], "id": out["id"], "member_id": owner,
+                          "assignee": m["name"] if m else None,
                           "assigned_in_jira": bool(m and m["jira_account_id"]), "error": None}
             created += 1
         except Exception as e:
@@ -258,4 +272,4 @@ def sync_prd(rec: PRDRecord, ws: dict, jira: JiraAdapter) -> dict:
     rec.jira = list(done.values())
     rec.approved = bool(rec.tasks) and all(t.id in done for t in rec.tasks)
     store.save(rec)
-    return {"created": created, "already_synced": len(done) - created, "errors": errors}
+    return {"created": created, "updated": updated, "already_synced": len(done) - created - updated, "errors": errors}

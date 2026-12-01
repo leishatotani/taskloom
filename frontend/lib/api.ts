@@ -95,7 +95,7 @@ export interface Card {
   key: string; prd_id: number; prd_title: string; task_id: string; title: string; description: string;
   acceptance_criteria: string[]; type: string; priority: string; size: string; days: number;
   status: "todo" | "doing" | "done"; dependencies: string[]; reason: string; jira_key: string | null;
-  jira_url: string | null; eligible_member_ids: string[];
+  jira_url: string | null; jira_stale: boolean; eligible_member_ids: string[];
 }
 export interface Column {
   member_id: string; name: string; role: string; skills: string[]; share: number;

@@ -123,21 +123,24 @@ export function BoardPanel({ board, setBoard, projectId, reloadAll, onGoTo }: { 
 
   const sendToJira = async () => {
     setBusy("jira");
-    const r = await attempt(() => api<{ created: number; already_synced: number; errors: { title: string; error: string }[]; demo_mode: boolean; board: Board }>(`/api/projects/${projectId}/sync-jira`, { method: "POST" }));
+    const r = await attempt(() => api<{ created: number; updated: number; already_synced: number; errors: { title: string; error: string }[]; demo_mode: boolean; board: Board }>(`/api/projects/${projectId}/sync-jira`, { method: "POST" }));
     setBusy(null);
     setConfirm(null);
     if (!r) return;
     setBoard(r.board);
     reloadAll();
-    if (r.errors.length) toast.error(`${r.created} created, ${r.errors.length} failed: ${r.errors[0].error}`);
-    else if (r.demo_mode) toast.info(`Jira isn't connected, so ${r.created} tickets were only simulated. An admin can connect Jira in Settings.`);
-    else toast.success(r.created ? `${r.created} ticket${r.created === 1 ? "" : "s"} created in Jira project ${r.board.jira.project_key}. Click a ticket number on the board to open it.` : "Everything was already in Jira. Nothing new to send.", r.board.jira.base_url && r.created ? { action: { label: "Open Jira", onClick: () => window.open(`${r.board.jira.base_url}/browse/${r.board.jira.project_key}`, "_blank") } } : undefined);
+    const parts = [r.created ? `${r.created} ticket${r.created === 1 ? "" : "s"} created` : "", r.updated ? `${r.updated} updated with a new assignee` : ""].filter(Boolean).join(", ");
+    if (r.errors.length) toast.error(`${parts || "Nothing changed"}, ${r.errors.length} failed: ${r.errors[0].error}`);
+    else if (r.demo_mode) toast.info(`Jira isn't connected, so ${parts || "nothing"} was only simulated. An admin can connect Jira in Settings.`);
+    else toast.success(parts ? `${parts} in Jira project ${r.board.jira.project_key}. Click a ticket number on the board to open it.` : "Jira is already up to date. Nothing to send.", r.board.jira.base_url && parts ? { action: { label: "Open Jira", onClick: () => window.open(`${r.board.jira.base_url}/browse/${r.board.jira.project_key}`, "_blank") } } : undefined);
   };
 
   if (board.totals.tasks === 0)
     return <EmptyState icon={<Sparkles size={22} />} title="No tasks yet" text="Add a requirements document and let the AI turn it into tasks. They'll appear here on the board." action={<Button onClick={() => onGoTo("prds")}>Add a requirements document</Button>} />;
 
-  const pending = all.filter((c) => !c.jira_key).length;
+  const fresh = all.filter((c) => !c.jira_key).length;                 // no ticket yet
+  const stale = all.filter((c) => c.jira_key && c.jira_stale).length;  // ticket exists but its assignee is out of date
+  const pending = fresh + stale;
   return (
     <div className="space-y-4">
       {board.members.length === 0 && (
@@ -188,7 +191,7 @@ export function BoardPanel({ board, setBoard, projectId, reloadAll, onGoTo }: { 
       </Dialog>
       <Dialog open={confirm === "jira"} onClose={() => setConfirm(null)} title="Send to Jira?">
         {jira.connected
-          ? <p className="text-sm text-muted">This creates <b className="text-fg">{pending} real ticket{pending === 1 ? "" : "s"}</b> in the Jira project <b className="text-fg">{jira.project_key}</b> ({jira.base_url?.replace("https://", "")}), assigned to the people shown on the board where their Jira account is linked, with a “blocks” link between tasks that depend on each other. Tasks already sent are skipped, so it's safe to press again later.</p>
+          ? <p className="text-sm text-muted">This creates <b className="text-fg">{fresh} new ticket{fresh === 1 ? "" : "s"}</b>{stale > 0 && <> and updates the assignee on <b className="text-fg">{stale} ticket{stale === 1 ? "" : "s"}</b> already sent</>} in the Jira project <b className="text-fg">{jira.project_key}</b> ({jira.base_url?.replace("https://", "")}), assigned to the people shown on the board where their Jira account is linked, with a “blocks” link between tasks that depend on each other. Nothing is duplicated, so it's safe to press again later.</p>
           : <p className="rounded-lg bg-warn-soft px-3 py-2.5 text-sm text-warn">Jira isn't connected for this workspace, so nothing real will be created. {pending} ticket{pending === 1 ? "" : "s"} will only be <b>simulated</b> so you can see how it works. An admin can connect Jira in Settings.</p>}
         <div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={() => setConfirm(null)}>Not yet</Button><Button onClick={sendToJira} disabled={!!busy}>{busy === "jira" ? "Sending…" : jira.connected ? "Create tickets in Jira" : "Simulate tickets"}</Button></div>
       </Dialog>

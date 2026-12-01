@@ -45,6 +45,10 @@ class JiraAdapter(Protocol):
         """Record that `blocker_key` must be done before `blocked_key`."""
         ...
 
+    def assign_issue(self, key: str, account_id: Optional[str]) -> None:
+        """Change the assignee of an existing ticket (None = unassigned)."""
+        ...
+
     def find_account_id(self, query: str) -> Optional[str]:
         """Look up a Jira accountId from a name or email fragment."""
         ...
@@ -57,6 +61,7 @@ class MockJira:
         self.project_key = project_key
         self.created: list[dict] = []
         self.links: list[tuple[str, str]] = []
+        self.assigned: dict[str, Optional[str]] = {}
 
     def create_issue(self, summary, description, *, issue_type="Task",
                      assignee_account_id=None, labels=None) -> dict:
@@ -74,6 +79,9 @@ class MockJira:
 
     def link_issues(self, blocker_key: str, blocked_key: str) -> None:
         self.links.append((blocker_key, blocked_key))
+
+    def assign_issue(self, key: str, account_id: Optional[str]) -> None:
+        self.assigned[key] = account_id
 
     def find_account_id(self, query: str) -> Optional[str]:
         return f"mock-account-{query.lower().replace(' ', '-')}" if query else None
@@ -135,6 +143,12 @@ class RealJira:
         )
         if resp.status_code >= 300:
             raise RuntimeError(f"Jira link {resp.status_code}: {resp.text[:300]}")
+
+    def assign_issue(self, key: str, account_id: Optional[str]) -> None:
+        resp = self._client.put(f"{self.base_url}/rest/api/3/issue/{key}/assignee",
+                                headers=self._headers, json={"accountId": account_id})
+        if resp.status_code >= 300:
+            raise RuntimeError(f"Jira assign {resp.status_code}: {resp.text[:300]}")
 
     def check(self) -> dict:
         """Verify the credentials and list the projects this account can create tickets in."""
