@@ -20,7 +20,7 @@ from app.deps import Ctx, ctx, current_user, need, need_super
 from app.extraction import normalize_roles
 from app.jira_client import JiraAdapter, RealJira, get_jira_adapter
 from app.learning import task_text
-from app.logic import (SIZE_LABEL, auto_assign, build_board, build_plan, dpp, project_devs, sync_prd)
+from app.logic import (SIZE_LABEL, auto_assign, build_board, build_plan, dpp, jira_info, project_devs, sync_prd)
 from app.pdf_reader import extract_text
 from app.security import decrypt, encrypt, hash_password, make_token, verify_password
 from app.slm import get_slm_client
@@ -332,6 +332,7 @@ def get_settings(c: Ctx = Depends(ctx)) -> dict:
         out.pop("ai")
     out["my_role"] = c.role
     out["size_labels"] = SIZE_LABEL
+    out["jira_status"] = jira_info(c.ws)  # connected? which project? (no secrets)
     return out
 
 
@@ -342,6 +343,10 @@ def put_settings(body: SettingsIn, c: Ctx = Depends(need("admin"))) -> dict:
         roles = [r.strip() for r in body.roles if r.strip()]
         if not roles or len(set(x.lower() for x in roles)) != len(roles) or len(roles) > 20:
             raise HTTPException(status_code=400, detail="Give between 1 and 20 different role names.")
+        removed = set(c.ws["settings"]["roles"]) - set(roles)
+        stranded = [m["name"] for m in store.list_team(c.ws_id) if m["role"] in removed]
+        if stranded:
+            raise HTTPException(status_code=400, detail=f"{', '.join(stranded[:3])}{' and others' if len(stranded) > 3 else ''} still ha{'s' if len(stranded) == 1 else 've'} a role you're removing. Change their role on the People page first.")
         patch["roles"] = roles
     if body.days_per_point is not None:
         patch["days_per_point"] = body.days_per_point
@@ -670,7 +675,8 @@ def _project_prds(c: Ctx, project_id: int):
 @app.get("/api/projects/{project_id}/board", tags=["board"])
 def board(project_id: int, c: Ctx = Depends(ctx)) -> dict:
     p, recs = _project_prds(c, project_id)
-    return {"project": {"id": p["id"], "name": p["name"]}, **build_board(c.ws, p, recs)}
+    mine = [str(m["id"]) for m in store.list_team(c.ws_id) if m["user_id"] == c.user["id"]]
+    return {"project": {"id": p["id"], "name": p["name"]}, "me_member_ids": mine, **build_board(c.ws, p, recs)}
 
 
 @app.post("/api/projects/{project_id}/auto-assign", tags=["board"])
@@ -736,6 +742,7 @@ def sync_jira(project_id: int, c: Ctx = Depends(need("lead")), jira: JiraAdapter
 def my_tasks(c: Ctx = Depends(ctx)) -> dict:
     mine = {str(m["id"]): m for m in store.list_team(c.ws_id) if m["user_id"] == c.user["id"]}
     projects = {p["id"]: p for p in store.list_projects(c.ws_id)}
+    ji = jira_info(c.ws)
     out = []
     for r in store.list_prds(c.ws_id):
         for t in r.tasks:
@@ -745,5 +752,6 @@ def my_tasks(c: Ctx = Depends(ctx)) -> dict:
                             "priority": t.priority.value, "size": SIZE_LABEL[t.estimated_effort.value],
                             "days": round(t.points * dpp(c.ws), 1), "project": projects[r.project_id]["name"],
                             "prd_title": r.title,
-                            "jira_key": next((j["key"] for j in r.jira if j["task_id"] == t.id and j.get("key")), None)})
+                            "jira_key": (k := next((j["key"] for j in r.jira if j["task_id"] == t.id and j.get("key")), None)),
+                            "jira_url": f"{ji['base_url']}/browse/{k}" if k and ji["connected"] else None})
     return {"linked": bool(mine), "tasks": out}

@@ -121,7 +121,7 @@ await clickText(p, "Board", "[role=tab]"); await sleep(600);
 // ---------- 9. send to Jira (this workspace has no Jira connected -> simulated, said so)
 await clickText(p, "Send to Jira"); await sleep(500);
 ok("send-to-Jira asks for confirmation first", await has(p, "Send to Jira?"));
-await clickText(p, "Send tickets"); await sleep(2000);
+await clickText(p, "Simulate tickets"); await sleep(2000);
 ok("without Jira connected, user is told tickets were simulated", await has(p, "simulated") || await has(p, "Jira isn't connected"));
 ok("after sending, nothing left to send (no duplicates possible)", !(await p.evaluate(() => [...document.querySelectorAll("button")].some((b) => b.textContent.includes("Send to Jira (") ))));
 

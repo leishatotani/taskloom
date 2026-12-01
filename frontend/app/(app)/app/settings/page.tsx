@@ -3,7 +3,7 @@
 import { Check, Copy, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { Avatar, Badge, Button, Card, Field, Input, PageHeader, Select, Skeleton, Spinner, Tabs } from "@/components/ui";
+import { Avatar, Badge, Button, Card, ConfirmDialog, Field, Input, PageHeader, Select, Skeleton, Spinner, Tabs } from "@/components/ui";
 import { AccessInfo, AccessRole, api, AuditEntry, Settings } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { attempt, useApi } from "@/lib/hooks";
@@ -124,6 +124,7 @@ function Access({ me }: { me: number }) {
   const [role, setRole] = useState<AccessRole>("member");
   const [link, setLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [removing, setRemoving] = useState<{ user_id: number; name: string } | null>(null);
   const full = (p: string) => `${window.location.origin}${p}`;
   const copy = async (text: string) => { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); };
   const invite = async (e: React.FormEvent) => {
@@ -143,10 +144,14 @@ function Access({ me }: { me: number }) {
               onChange={async (e) => { if (await attempt(() => api(`/api/access/${u.user_id}`, { method: "PUT", json: { role: e.target.value } }), "Role updated")) reload(); }}>
               {(["admin", "lead", "member", "viewer"] as AccessRole[]).map((r) => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}
             </Select>
-            <button onClick={async () => { if (confirm(`Remove ${u.name}'s access?`) && (await attempt(() => api(`/api/access/${u.user_id}`, { method: "DELETE" }), "Access removed"))) reload(); }} aria-label={`Remove ${u.name}`} className="rounded-md p-1.5 text-muted hover:bg-danger-soft hover:text-danger"><X size={15} /></button>
+            <button onClick={() => setRemoving(u)} aria-label={`Remove ${u.name}`} className="rounded-md p-1.5 text-muted hover:bg-danger-soft hover:text-danger"><X size={15} /></button>
           </div>
         ))}
       </Card>
+      <ConfirmDialog open={!!removing} title={`Remove ${removing?.name ?? ""}'s access?`} confirmLabel="Remove access" danger onClose={() => setRemoving(null)}
+        onConfirm={async () => { if (removing && (await attempt(() => api(`/api/access/${removing.user_id}`, { method: "DELETE" }), "Access removed"))) reload(); setRemoving(null); }}>
+        They won't be able to sign in to this workspace any more. Their person entry and past work stay.
+      </ConfirmDialog>
       <Card className="p-5">
         <h3 className="mb-3 font-semibold">Invite someone</h3>
         <form onSubmit={invite} className="flex flex-wrap items-end gap-3">

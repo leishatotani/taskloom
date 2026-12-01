@@ -4,7 +4,7 @@ import { Link2, Plus, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Avatar, Badge, Button, Card, Dialog, EmptyState, Field, Input, PageHeader, RoleChip, Select, Skeleton } from "@/components/ui";
+import { Avatar, Badge, Button, Card, ConfirmDialog, Dialog, EmptyState, Field, Input, PageHeader, RoleChip, Select, Skeleton } from "@/components/ui";
 import { api, Person } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { attempt, useApi } from "@/lib/hooks";
@@ -17,6 +17,7 @@ export default function People() {
   const [editing, setEditing] = useState<Person | "new" | null>(null);
   const [f, setF] = useState(blank);
   const roles = settings?.roles ?? [];
+  const [removing, setRemoving] = useState<Person | null>(null);
 
   const openNew = () => { setF({ ...blank, role: roles[0] ?? "" }); setEditing("new"); };
   const openEdit = (p: Person) => { setF({ name: p.name, role: p.role, skills: p.skills.join(", "), capacity_days: p.capacity_days, email: p.email ?? "" }); setEditing(p); };
@@ -28,9 +29,10 @@ export default function People() {
     if (ok) { setEditing(null); reload(); }
   };
 
-  const remove = async (p: Person) => {
-    if (!confirm(`Remove ${p.name}? Their tasks become unassigned.`)) return;
-    if (await attempt(() => api(`/api/team/${p.id}`, { method: "DELETE" }), "Removed")) reload();
+  const remove = async () => {
+    if (!removing) return;
+    if (await attempt(() => api(`/api/team/${removing.id}`, { method: "DELETE" }), "Removed")) reload();
+    setRemoving(null);
   };
 
   const linkJira = async () => {
@@ -62,7 +64,7 @@ export default function People() {
                 <div className="flex gap-1.5"><Badge tone={p.has_login ? "ok" : "neutral"}>{p.has_login ? "Has login" : "No login"}</Badge><Badge tone={p.jira_linked ? "ok" : "neutral"}>{p.jira_linked ? "Jira" : "No Jira"}</Badge></div>
                 <div className="flex w-16 justify-end gap-1">
                   {can("lead") && <Button size="sm" variant="ghost" onClick={() => openEdit(p)}>Edit</Button>}
-                  {can("admin") && <button onClick={() => remove(p)} aria-label={`Remove ${p.name}`} className="rounded-md p-1.5 text-muted hover:bg-danger-soft hover:text-danger"><Trash2 size={15} /></button>}
+                  {can("admin") && <button onClick={() => setRemoving(p)} aria-label={`Remove ${p.name}`} className="rounded-md p-1.5 text-muted hover:bg-danger-soft hover:text-danger"><Trash2 size={15} /></button>}
                 </div>
               </li>
             ))}
@@ -70,6 +72,9 @@ export default function People() {
         </Card>
       )}
 
+      <ConfirmDialog open={!!removing} title={`Remove ${removing?.name ?? ""}?`} confirmLabel="Remove" danger onConfirm={remove} onClose={() => setRemoving(null)}>
+        They will be taken off every project, and any tasks they had go back to “Not assigned”. This can't be undone.
+      </ConfirmDialog>
       <Dialog open={!!editing} onClose={() => setEditing(null)} title={editing === "new" ? "Add person" : "Edit person"}>
         <form onSubmit={save} className="space-y-4">
           <Field label="Name"><Input required autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>

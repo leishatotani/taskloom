@@ -1,7 +1,7 @@
 "use client";
 
 import { DndContext, DragEndEvent, DragOverlay, DragStartEvent, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
-import { AlertTriangle, CircleCheck, CircleDot, GripVertical, Link2, Send, Sparkles, UserX, Wand2 } from "lucide-react";
+import { AlertTriangle, CircleCheck, CircleDot, ExternalLink, GripVertical, Link2, Send, Sparkles, UserX, Wand2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
@@ -26,7 +26,9 @@ function TaskCardView({ card, ghost }: { card: TaskCard; ghost?: boolean }) {
         <span className="text-[11px] text-muted">{card.size} · {card.days}d</span>
         {(card.priority === "High" || card.priority === "Critical") && <Badge tone="warn" className="!px-1.5 !py-0 text-[10px]">{card.priority}</Badge>}
         {card.dependencies.length > 0 && <span title={`Waits for ${card.dependencies.join(", ")}`} className="inline-flex items-center gap-0.5 text-[11px] text-muted"><Link2 size={11} />{card.dependencies.length}</span>}
-        {card.jira_key && <span className="ml-auto text-[10px] font-semibold text-primary">{card.jira_key}</span>}
+        {card.jira_key && (card.jira_url
+          ? <a href={card.jira_url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} title="Open this ticket in Jira" className="ml-auto inline-flex items-center gap-0.5 text-[10px] font-semibold text-primary hover:underline">{card.jira_key}<ExternalLink size={9} /></a>
+          : <span title="Simulated ticket (Jira not connected)" className="ml-auto text-[10px] font-semibold text-muted">{card.jira_key}</span>)}
       </div>
     </div>
   );
@@ -68,8 +70,9 @@ function PersonColumn({ col, canDrag, onOpen }: { col: Column; canDrag: boolean;
 }
 
 export function BoardPanel({ board, setBoard, projectId, reloadAll, onGoTo }: { board: Board; setBoard: (b: Board) => void; projectId: number; reloadAll: () => void; onGoTo: (tab: "prds" | "team") => void }) {
-  const { can } = useAuth();
+  const { can, role } = useAuth();
   const canEdit = can("lead");
+  const jira = board.jira;
   const [open, setOpen] = useState<TaskCard | null>(null);
   const [dragging, setDragging] = useState<TaskCard | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -79,6 +82,8 @@ export function BoardPanel({ board, setBoard, projectId, reloadAll, onGoTo }: { 
   const all = [...board.unassigned, ...board.members.flatMap((m) => m.tasks)];
   const find = (key: string) => all.find((c) => c.key === key) ?? null;
   const openCard = open ? find(open.key) : null;
+  const ownerOf = (c: TaskCard) => board.members.find((m) => m.tasks.some((t) => t.key === c.key))?.member_id;
+  const canStatus = (c: TaskCard | null) => !!c && (can("lead") || (role === "member" && !!ownerOf(c) && board.me_member_ids.includes(ownerOf(c)!)));
 
   const move = async (card: TaskCard, memberId: string | null) => {
     const r = await attempt(() => api<{ board: Board; role_mismatch: boolean }>(`/api/projects/${projectId}/assign`, { method: "PUT", json: { prd_id: card.prd_id, task_id: card.task_id, member_id: memberId } }));
@@ -125,8 +130,8 @@ export function BoardPanel({ board, setBoard, projectId, reloadAll, onGoTo }: { 
     setBoard(r.board);
     reloadAll();
     if (r.errors.length) toast.error(`${r.created} created, ${r.errors.length} failed: ${r.errors[0].error}`);
-    else if (r.demo_mode) toast.info(`Jira isn't connected, so ${r.created} tickets were simulated. Connect Jira in Settings to create real ones.`);
-    else toast.success(r.created ? `${r.created} tickets created in Jira.` : "Everything was already in Jira. Nothing new to send.");
+    else if (r.demo_mode) toast.info(`Jira isn't connected, so ${r.created} tickets were only simulated. An admin can connect Jira in Settings.`);
+    else toast.success(r.created ? `${r.created} ticket${r.created === 1 ? "" : "s"} created in Jira project ${r.board.jira.project_key}. Click a ticket number on the board to open it.` : "Everything was already in Jira. Nothing new to send.", r.board.jira.base_url && r.created ? { action: { label: "Open Jira", onClick: () => window.open(`${r.board.jira.base_url}/browse/${r.board.jira.project_key}`, "_blank") } } : undefined);
   };
 
   if (board.totals.tasks === 0)
@@ -143,15 +148,18 @@ export function BoardPanel({ board, setBoard, projectId, reloadAll, onGoTo }: { 
       )}
       {board.insight && <div className="flex items-start gap-2 rounded-xl bg-ok-soft px-4 py-2.5 text-sm text-ok"><CircleCheck size={16} className="mt-0.5 shrink-0" />{board.insight}</div>}
       {board.warnings.map((w, i) => (
-        <div key={i} className="flex items-start gap-2 rounded-xl bg-warn-soft px-4 py-2.5 text-sm text-warn"><AlertTriangle size={16} className="mt-0.5 shrink-0" />{w.text}{w.kind === "no_role" && canEdit && <button onClick={() => onGoTo("team")} className="ml-1 font-medium underline">Edit team</button>}</div>
+        <div key={i} className="flex items-start gap-2 rounded-xl bg-warn-soft px-4 py-2.5 text-sm text-warn"><AlertTriangle size={16} className="mt-0.5 shrink-0" />{w.text}{(w.kind === "no_role" || w.kind === "no_capacity") && canEdit && <button onClick={() => onGoTo("team")} className="ml-1 font-medium underline">Edit team</button>}</div>
       ))}
 
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-muted">{board.totals.tasks} tasks · about {board.totals.days} days of work{board.totals.unassigned ? ` · ${board.totals.unassigned} not yet assigned` : ""}</span>
+        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${jira.connected ? "bg-ok-soft text-ok" : "bg-surface-2 text-muted"}`} title={jira.connected ? "Tickets go to this Jira project" : "Ask an admin to connect Jira in Settings"}>
+          <span className={`h-1.5 w-1.5 rounded-full ${jira.connected ? "bg-ok" : "bg-muted"}`} />{jira.connected ? `Jira connected · project ${jira.project_key}` : "Jira not connected · tickets are simulated"}
+        </span>
         {canEdit && (
           <div className="ml-auto flex flex-wrap gap-2">
             <Button variant="secondary" size="sm" disabled={!!busy || board.members.length === 0} onClick={() => setConfirm("replan")}><Wand2 size={14} />Re-plan everything</Button>
-            <Button size="sm" disabled={!!busy || board.members.length === 0 || board.unassigned.length === 0} onClick={() => autoAssign("unassigned")}><Sparkles size={14} />{busy === "assign" ? "Assigning…" : "Auto-assign the rest"}</Button>
+            <Button size="sm" disabled={!!busy || board.members.length === 0 || board.unassigned.length === 0} onClick={() => autoAssign("unassigned")} title={board.unassigned.length === 0 ? "Every task already has an owner" : undefined}><Sparkles size={14} />{busy === "assign" ? "Assigning…" : board.unassigned.length === 0 ? "All tasks assigned" : `Auto-assign the rest (${board.unassigned.length})`}</Button>
             <Button size="sm" variant="secondary" disabled={!!busy || pending === 0} onClick={() => setConfirm("jira")}><Send size={14} />Send to Jira{pending ? ` (${pending})` : ""}</Button>
           </div>
         )}
@@ -172,15 +180,17 @@ export function BoardPanel({ board, setBoard, projectId, reloadAll, onGoTo }: { 
       </DndContext>
       {canEdit && <p className="text-xs text-muted">Tip: drag a task to another person to reassign it, or click it for details. Taskloom remembers your changes and leans towards them next time.</p>}
 
-      <TaskDialog card={openCard} board={board} canAssign={canEdit} onClose={() => setOpen(null)} onMove={move} onStatus={setStatus} />
+      <TaskDialog card={openCard} board={board} canAssign={canEdit} canStatus={canStatus(openCard)} onClose={() => setOpen(null)} onMove={move} onStatus={setStatus} />
 
       <Dialog open={confirm === "replan"} onClose={() => setConfirm(null)} title="Re-plan everything?">
         <p className="text-sm text-muted">This reshuffles <b className="text-fg">all</b> tasks, including ones you moved by hand. If you only want to place the unassigned tasks, use “Auto-assign the rest”.</p>
         <div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={() => setConfirm(null)}>Cancel</Button><Button onClick={() => autoAssign("all")} disabled={!!busy}>Re-plan everything</Button></div>
       </Dialog>
       <Dialog open={confirm === "jira"} onClose={() => setConfirm(null)} title="Send to Jira?">
-        <p className="text-sm text-muted">This creates <b className="text-fg">{pending} ticket{pending === 1 ? "" : "s"}</b> in Jira with the current assignments and links tasks that depend on each other. Tasks already sent are skipped, so it's safe to press again later.</p>
-        <div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={() => setConfirm(null)}>Not yet</Button><Button onClick={sendToJira} disabled={!!busy}>{busy === "jira" ? "Sending…" : "Send tickets"}</Button></div>
+        {jira.connected
+          ? <p className="text-sm text-muted">This creates <b className="text-fg">{pending} real ticket{pending === 1 ? "" : "s"}</b> in the Jira project <b className="text-fg">{jira.project_key}</b> ({jira.base_url?.replace("https://", "")}), assigned to the people shown on the board where their Jira account is linked, with a “blocks” link between tasks that depend on each other. Tasks already sent are skipped, so it's safe to press again later.</p>
+          : <p className="rounded-lg bg-warn-soft px-3 py-2.5 text-sm text-warn">Jira isn't connected for this workspace, so nothing real will be created. {pending} ticket{pending === 1 ? "" : "s"} will only be <b>simulated</b> so you can see how it works. An admin can connect Jira in Settings.</p>}
+        <div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={() => setConfirm(null)}>Not yet</Button><Button onClick={sendToJira} disabled={!!busy}>{busy === "jira" ? "Sending…" : jira.connected ? "Create tickets in Jira" : "Simulate tickets"}</Button></div>
       </Dialog>
     </div>
   );

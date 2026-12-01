@@ -185,3 +185,19 @@ export function Dialog({ open, onClose, title, children, wide }: { open: boolean
     </div>
   );
 }
+
+/* ---------- Confirm: replaces the browser's plain pop-up ---------- */
+export function ConfirmDialog({ open, title, children, confirmLabel, danger, busy, onConfirm, onClose }: {
+  open: boolean; title: string; children: ReactNode; confirmLabel: string; danger?: boolean; busy?: boolean;
+  onConfirm: () => void; onClose: () => void;
+}) {
+  return (
+    <Dialog open={open} onClose={onClose} title={title}>
+      <div className="text-sm text-muted">{children}</div>
+      <div className="mt-5 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} disabled={busy}>{confirmLabel}</Button>
+      </div>
+    </Dialog>
+  );
+}

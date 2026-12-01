@@ -16,6 +16,14 @@ from app.store import PRDRecord, store
 SIZE_LABEL = {"XS": "Tiny", "S": "Small", "M": "Medium", "L": "Large", "XL": "Very large"}
 
 
+def jira_info(ws: dict) -> dict:
+    """Non-secret facts about the workspace's Jira connection (safe to show to every role)."""
+    j = ws["settings"]["jira"]
+    connected = bool(j.get("base_url") and j.get("email") and j.get("token_enc") and j.get("project_key"))
+    return {"connected": connected, "project_key": j.get("project_key") or None,
+            "base_url": j.get("base_url") if connected else None}
+
+
 def ns(prd_id: int, task_id: str) -> str:
     return f"{prd_id}:{task_id}"
 
@@ -56,6 +64,7 @@ def _card(rec: PRDRecord, t: Task, ws: dict, devs_by_role: dict[str, list[Develo
         "priority": t.priority.value, "size": SIZE_LABEL[t.estimated_effort.value],
         "days": round(t.points * dpp(ws), 1), "status": t.status, "dependencies": t.dependencies,
         "reason": rec.reasons.get(t.id, ""), "jira_key": jira["key"] if jira else None,
+        "jira_url": (f"{jira_info(ws)['base_url']}/browse/{jira['key']}" if jira and jira_info(ws)["connected"] else None),
         "eligible_member_ids": [d.id for d in devs_by_role.get(t.type, [])],
     }
 
@@ -91,13 +100,20 @@ def build_board(ws: dict, project: dict, recs: list[PRDRecord]) -> dict:
         if role not in by_role:
             warnings.append({"kind": "no_role", "role": role, "count": n,
                              "text": f"{n} task{'s' if n != 1 else ''} {'need' if n != 1 else 'needs'} a {role} person, but nobody on this project has that role. Add someone in the Team tab, or assign it by hand."})
+    # Tasks whose role IS on the team but who still have no owner: everyone with that role is out of free days.
+    for role in sorted(roles_needed & set(by_role)):
+        left = [c for c in unassigned if c["type"] == role]
+        free = sum(max(0.0, m["capacity_days"] - m["used_days"]) for m in members if m["role"] == role)
+        need = round(sum(c["days"] for c in left), 1)
+        warnings.append({"kind": "no_capacity", "role": role, "count": len(left),
+                         "text": f"{len(left)} {role} task{'s' if len(left) != 1 else ''} ({need} days of work) {'don' if len(left) != 1 else 'doesn'}'t fit: the {role} people on this project have about {round(free, 1)} free day{'s' if round(free, 1) != 1 else ''} left. Give them more of their time, add another {role} person, or assign by hand."})
     over = [m["name"] for m in members if m["percent"] > 100]
     if over:
         warnings.append({"kind": "over", "text": f"{', '.join(over)} {'is' if len(over) == 1 else 'are'} booked beyond their available days."})
     return {"members": members, "unassigned": unassigned, "warnings": warnings,
             "totals": {"tasks": sum(len(r.tasks) for r in recs), "unassigned": len(unassigned),
                        "prds": len(recs), "days": round(sum(c["days"] for m in members for c in m["tasks"]) + sum(c["days"] for c in unassigned), 1)},
-            "insight": plan_insight(ws, project, recs)}
+            "insight": plan_insight(ws, project, recs), "jira": jira_info(ws)}
 
 
 def plan_insight(ws: dict, project: dict, recs: list[PRDRecord]) -> Optional[str]:

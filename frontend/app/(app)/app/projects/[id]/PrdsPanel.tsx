@@ -1,10 +1,10 @@
 "use client";
 
-import { ChevronDown, FileText, Plus, RefreshCw, Sparkles, Trash2, Upload } from "lucide-react";
+import { ChevronDown, FileText, Pencil, Plus, RefreshCw, Sparkles, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { Badge, Button, Card, Dialog, EmptyState, Field, Input, RoleChip, Spinner, Tabs, Textarea } from "@/components/ui";
+import { Badge, Button, Card, ConfirmDialog, Dialog, EmptyState, Field, Input, RoleChip, Spinner, Tabs, Textarea } from "@/components/ui";
 import { api, PrdDetail, ProjectDetail } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { attempt } from "@/lib/hooks";
@@ -16,6 +16,10 @@ function PrdRow({ prd, project, reloadAll }: { prd: ProjectDetail["prds"][number
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<PrdDetail | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [eTitle, setETitle] = useState("");
+  const [eText, setEText] = useState("");
   const hasTasks = prd.n_tasks > 0;
   const sent = prd.n_synced > 0;
   const names = Object.fromEntries(project.team.map((t) => [String(t.member_id), t.name]));
@@ -31,8 +35,18 @@ function PrdRow({ prd, project, reloadAll }: { prd: ProjectDetail["prds"][number
     if (r) { setDetail(r); toast.success(`Found ${r.tasks.length} tasks. Next: open the Board and assign them.`); reloadAll(); }
   };
   const remove = async () => {
-    if (!confirm(`Delete “${prd.title}” and its tasks?`)) return;
     if (await attempt(() => api(`/api/prds/${prd.id}`, { method: "DELETE" }), "Deleted")) reloadAll();
+    setDeleting(false);
+  };
+  const openEdit = async () => {
+    const d = detail ?? (await attempt(() => api<PrdDetail>(`/api/prds/${prd.id}`))) ?? null;
+    if (!d) return;
+    setDetail(d); setETitle(d.title); setEText(d.content); setEditing(true);
+  };
+  const saveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = await attempt(() => api<PrdDetail>(`/api/prds/${prd.id}`, { method: "PUT", json: { title: eTitle, content: eText } }), hasTasks && eText !== detail?.content ? "Saved. Press Re-extract to update the tasks from the new text." : "Saved");
+    if (r) { setDetail(r); setEditing(false); reloadAll(); }
   };
 
   return (
@@ -54,9 +68,20 @@ function PrdRow({ prd, project, reloadAll }: { prd: ProjectDetail["prds"][number
             </Button>
           )}
           <Button size="sm" variant="ghost" onClick={toggle} aria-expanded={open}><ChevronDown size={15} className={open ? "rotate-180" : ""} />{open ? "Hide" : "View"}</Button>
-          {can("lead") && !sent && <button onClick={remove} aria-label="Delete PRD" className="rounded-md p-1.5 text-muted hover:bg-danger-soft hover:text-danger"><Trash2 size={15} /></button>}
+          {can("lead") && !sent && <button onClick={openEdit} aria-label="Edit document" title="Edit title and text" className="rounded-md p-1.5 text-muted hover:bg-surface-2 hover:text-fg"><Pencil size={15} /></button>}
+          {can("lead") && !sent && <button onClick={() => setDeleting(true)} aria-label="Delete PRD" className="rounded-md p-1.5 text-muted hover:bg-danger-soft hover:text-danger"><Trash2 size={15} /></button>}
         </div>
       </div>
+      <ConfirmDialog open={deleting} title={`Delete “${prd.title}”?`} confirmLabel="Delete document" danger onClose={() => setDeleting(false)} onConfirm={remove}>
+        {hasTasks ? `Its ${prd.n_tasks} extracted tasks will be deleted too.` : "This can't be undone."}
+      </ConfirmDialog>
+      <Dialog open={editing} onClose={() => setEditing(false)} title="Edit document" wide>
+        <form onSubmit={saveEdit} className="space-y-4">
+          <Field label="Title"><Input required value={eTitle} onChange={(e) => setETitle(e.target.value)} /></Field>
+          <Field label="Requirements text" hint={hasTasks ? "Changing the text doesn't change the tasks until you press Re-extract." : undefined}><Textarea rows={10} required value={eText} onChange={(e) => setEText(e.target.value)} /></Field>
+          <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button><Button type="submit">Save</Button></div>
+        </form>
+      </Dialog>
       {open && (
         <div className="space-y-4 border-t border-line bg-surface-2/50 p-4">
           {!detail ? <Spinner /> : (

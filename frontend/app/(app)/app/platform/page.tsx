@@ -3,7 +3,7 @@
 import { Building2, Plus } from "lucide-react";
 import { useState } from "react";
 
-import { Badge, Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Skeleton } from "@/components/ui";
+import { Badge, Button, Card, ConfirmDialog, Dialog, EmptyState, Field, Input, PageHeader, Skeleton } from "@/components/ui";
 import { api, PlatformWorkspace } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { attempt, useApi } from "@/lib/hooks";
@@ -12,6 +12,7 @@ export default function Platform() {
   const { user, ready } = useAuth();
   const { data, loading, reload } = useApi<PlatformWorkspace[]>(user?.is_superadmin ? "/api/platform/workspaces" : null);
   const [open, setOpen] = useState(false);
+  const [suspending, setSuspending] = useState<PlatformWorkspace | null>(null);
   const [f, setF] = useState({ name: "", admin_name: "", admin_email: "", admin_password: "" });
 
   if (ready && !user?.is_superadmin) return <p className="rounded-xl bg-warn-soft px-4 py-3 text-sm text-warn">The platform console is for platform administrators only.</p>;
@@ -20,10 +21,11 @@ export default function Platform() {
     e.preventDefault();
     if (await attempt(() => api("/api/platform/workspaces", { method: "POST", json: f }), "Workspace created")) { setOpen(false); setF({ name: "", admin_name: "", admin_email: "", admin_password: "" }); reload(); }
   };
-  const toggle = async (w: PlatformWorkspace) => {
-    if (!w.suspended && !confirm(`Suspend ${w.name}? Nobody in it will be able to sign in until you reactivate it.`)) return;
+  const apply = async (w: PlatformWorkspace) => {
     if (await attempt(() => api(`/api/platform/workspaces/${w.id}`, { method: "PUT", json: { suspended: !w.suspended } }), w.suspended ? "Reactivated" : "Suspended")) reload();
+    setSuspending(null);
   };
+  const toggle = (w: PlatformWorkspace) => (w.suspended ? apply(w) : setSuspending(w));
 
   return (
     <>
@@ -46,6 +48,9 @@ export default function Platform() {
           </ul>
         </Card>
       )}
+      <ConfirmDialog open={!!suspending} title={`Suspend ${suspending?.name ?? ""}?`} confirmLabel="Suspend" danger onClose={() => setSuspending(null)} onConfirm={() => suspending && apply(suspending)}>
+        Nobody in this company will be able to sign in until you reactivate it. Their data is kept.
+      </ConfirmDialog>
       <Dialog open={open} onClose={() => setOpen(false)} title="New workspace">
         <form onSubmit={create} className="space-y-4">
           <Field label="Company name"><Input required autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>

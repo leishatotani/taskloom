@@ -9,6 +9,9 @@ Google Chrome installed, and one small package:
     cd e2e && npm init -y && npm install puppeteer-core
     node full_flow.mjs        # 41 checks: landing, theme, sign-up, people, project, board, drag and drop, Jira, roles, platform
     node invite_flow.mjs      # 5 checks: invite link, joining, role, single use
+    node deep_audit.mjs       # 41 checks: every error message, confirmations, editing, uploads, settings ripple effects,
+                              #            role-restricted controls, expired login, switching company, suspension
     node screenshots.mjs <email> <password|-> <light|dark> <prefix> /app/projects   # saves pictures to ./shots
 
-Last result: 41/41 and 5/5 passed against the Docker stack with PostgreSQL, with no browser console errors.
+Last result on a fresh Docker + PostgreSQL install: 41/41, 41/41 and 5/5 passed (87 checks). The only console messages are the expected
+HTTP errors from the audit's deliberate wrong-password / forbidden / not-found cases.

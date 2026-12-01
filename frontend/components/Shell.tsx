@@ -25,6 +25,24 @@ export function Shell({ children }: { children: ReactNode }) {
   if (!ready || !user)
     return <div className="mx-auto max-w-5xl space-y-4 p-10"><Skeleton className="h-10 w-48" /><Skeleton className="h-64 w-full" /></div>;
 
+  const suspended = workspaces.filter((w) => w.suspended);
+  if (!current && !user.is_superadmin)
+    return (
+      <div className="mx-auto flex min-h-screen max-w-md flex-col items-center justify-center px-6 text-center">
+        <Logo />
+        <h1 className="mt-8 text-xl font-semibold">{suspended.length ? "This workspace is suspended" : "You're not in a workspace yet"}</h1>
+        <p className="mt-2 text-sm text-muted">
+          {suspended.length
+            ? `Access to ${suspended.map((w) => w.workspace_name).join(", ")} has been paused by the platform administrator. Your data is safe. Please contact support to reactivate it.`
+            : "Ask an admin to invite you, or create a new workspace for your team."}
+        </p>
+        <div className="mt-6 flex gap-2">
+          {!suspended.length && <Link href="/signup" className="inline-flex h-10 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-fg">Create a workspace</Link>}
+          <button onClick={signOut} className="inline-flex h-10 items-center rounded-lg border border-line bg-surface px-4 text-sm font-medium hover:bg-surface-2">Sign out</button>
+        </div>
+      </div>
+    );
+
   const nav = [
     ...(current ? [
       { href: "/app/projects", label: "Projects", icon: FolderKanban },

@@ -42,6 +42,14 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown;
   } catch {
     throw new ApiError(0, "Can't reach the server. Is the backend running?");
   }
+  if (res.status === 401 && session.token && !path.startsWith("/api/auth/login")) {
+    // The login expired or was revoked: clear it and go to sign-in instead of showing a confusing error.
+    session.token = null;
+    session.workspace = null;
+    // A full page load is intentional here: it resets every in-memory piece of state.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    if (typeof window !== "undefined" && !window.location.pathname.startsWith("/login")) window.location.href = "/login?expired=1";
+  }
   if (!res.ok) {
     let detail = res.statusText;
     try {
@@ -62,9 +70,12 @@ export interface SessionInfo { user: User; workspaces: WorkspaceRef[]; token?: s
 export interface Settings {
   name: string; roles: string[]; days_per_point: number; sprint_days: number; my_role: AccessRole;
   size_labels: Record<string, string>;
+  jira_status: JiraStatus;
   ai?: { mode: "rules" | "llm" | "mock"; base_url: string; model: string };
   jira?: { base_url: string; email: string; project_key: string; token_set: boolean };
 }
+
+export interface JiraStatus { connected: boolean; project_key: string | null; base_url: string | null }
 
 export interface Person {
   id: number; name: string; email: string | null; role: string; skills: string[];
@@ -84,7 +95,7 @@ export interface Card {
   key: string; prd_id: number; prd_title: string; task_id: string; title: string; description: string;
   acceptance_criteria: string[]; type: string; priority: string; size: string; days: number;
   status: "todo" | "doing" | "done"; dependencies: string[]; reason: string; jira_key: string | null;
-  eligible_member_ids: string[];
+  jira_url: string | null; eligible_member_ids: string[];
 }
 export interface Column {
   member_id: string; name: string; role: string; skills: string[]; share: number;
@@ -96,6 +107,8 @@ export interface Board {
   warnings: { kind: string; role?: string; text: string }[];
   totals: { tasks: number; unassigned: number; prds: number; days: number };
   insight: string | null;
+  jira: JiraStatus;
+  me_member_ids: string[];
 }
 
 export interface PlanTask { key: string; title: string; prd_title: string; days: number; type: string; member?: string }
@@ -114,7 +127,7 @@ export interface PrdDetail {
 export interface MyTask {
   prd_id: number; task_id: string; title: string; description: string; acceptance_criteria: string[];
   status: "todo" | "doing" | "done"; type: string; priority: string; size: string; days: number;
-  project: string; prd_title: string; jira_key: string | null;
+  project: string; prd_title: string; jira_key: string | null; jira_url: string | null;
 }
 
 export interface AccessInfo {

@@ -62,11 +62,32 @@ Everything here is reproducible with the scripts named in each section. Raw outp
 ## 4. Software quality
 
 - **68 automated backend tests**, about 89 % line coverage of `backend/app` (`cd backend && python -m pytest --cov=app`). They cover allocation, planning, extraction, login and roles, company separation, projects, Jira requests, settings encryption and uploads.
-- **Real-browser tests** (`e2e/`): a script drives Chrome through sign-up, adding people, creating a project, adding a document, extracting, auto-assigning, **drag and drop**, the task pop-up, sprint plan, project team, sending to Jira, settings, and the invite flow, then repeats as a member, a viewer, a lead and the platform admin to check what each may see and do. **46 of 46 checks passed, with no browser console errors**, against both the development setup and the Docker stack with PostgreSQL.
+- **Real-browser tests** (`e2e/`): a script drives Chrome through sign-up, adding people, creating a project, adding a document, extracting, auto-assigning, **drag and drop**, the task pop-up, sprint plan, project team, sending to Jira, settings, and the invite flow, then repeats as a member, a viewer, a lead and the platform admin to check what each may see and do. **87 of 87 checks passed** against a fresh Docker stack with PostgreSQL (three scripts: full flow, deep audit, invite flow). A fourth script saves screenshots in light, dark and phone width so the screens can be reviewed by eye.
 - **Access control is tested, not assumed:** viewers and members are refused edit actions by the server, companies cannot read each other's data, and the last admin cannot be removed.
 - **Live Jira check (twice):** the flow was run against a real Jira site. The first run exposed a bug (dependency links in the wrong direction), which was fixed and covered by a regression test. The second run used credentials entered through Settings: the address was cleaned automatically, the token was saved encrypted and never returned, tickets were created and assigned to a real account, and sending again created nothing new.
 - CI workflow (`.github/workflows/ci.yml`) runs the backend tests and the frontend lint and build on every push.
 - Persistence verified by restarting the server and reading the data back (SQLite and PostgreSQL).
+
+## 4b. Usability audit: defects found by clicking everything, and fixed
+
+The deep audit (`e2e/deep_audit.mjs`) plus reading each screen found these real problems. Each was fixed and is now covered by a check or test.
+
+| # | What was wrong | How it was found | Fix |
+|---|---|---|---|
+| 1 | Dependency links in Jira pointed the wrong way | Reading real tickets back from Jira | Swapped the sides; regression test |
+| 2 | Pressing Extract or Approve twice created duplicates (midterm app) | Clicking twice | Documents are edited, not recreated; Jira sync only creates missing tickets |
+| 3 | Switching company kept showing the old company's data | Audit with a user in two companies | Data reloads on switch |
+| 4 | A suspended company's admin saw a broken empty app | Audit | Clear "workspace suspended" page |
+| 5 | Removing a role people still had stranded them | Reading the Settings flow | Refused with the names of those affected |
+| 6 | Tasks that don't fit anyone's free days sat unassigned with no explanation and a button that did nothing | Audit with extra documents | Plain-words warning with what to do; button shows the count |
+| 7 | The "Send to Jira" pop-up never said where tickets go or whether Jira was even connected | Reading the pop-up | Shows connected project or "simulated"; ticket numbers link to Jira |
+| 8 | Viewers and members saw a progress menu the server would refuse | Role walk-through | Disabled with an explanation |
+| 9 | Deleting used the browser's plain pop-up | Reading the code | In-app confirmation that explains the effect |
+| 10 | No way to rename or delete a project, or edit a document's text | Walking every screen | Added |
+| 11 | An expired login showed a vague error | Tampered the stored login in the audit | Returns to sign-in with a message |
+| 12 | The offline reader's task titles were clumsy ("The orders page display…") | Reading the board | Titles like "Orders page: display all orders…" |
+
+This is the project's strongest evidence of rigour: the defects were found by testing the real product, not guessed.
 
 ## 5. Not yet evaluated
 

@@ -37,6 +37,7 @@ def test_capacity_share_limits_a_person(admin):
     chen = b["members"][0]
     assert chen["capacity_days"] == 2.0 and chen["used_days"] <= 2.0
     assert any(u for u in b["unassigned"])  # not everything fits
+    assert any(w["kind"] == "no_capacity" and "free day" in w["text"] for w in b["warnings"])  # and the board says why
 
 
 def test_skills_steer_matching_tasks(admin):
@@ -196,3 +197,36 @@ def test_audit_log_records_key_actions(admin):
 
 def test_health_is_public(client):
     assert client.get("/health").json()["status"] == "ok"
+
+
+def test_jira_status_is_visible_to_everyone_and_cards_link_to_jira(client, admin):
+    from tests.conftest import invite_user
+    ids = make_people(admin)
+    pid = make_project(admin, ids)
+    add_prd(admin, pid)
+    admin.post(f"/api/projects/{pid}/auto-assign", {})
+    viewer = invite_user(client, admin, "v@acme.com", "viewer")
+    assert viewer.get("/api/settings").json()["jira_status"] == {"connected": False, "project_key": None, "base_url": None}
+    admin.put("/api/settings", {"jira": {"base_url": "https://acme.atlassian.net/?x=1", "email": "a@acme.com", "token": "tok", "project_key": "kan"}})
+    st = viewer.get("/api/settings").json()["jira_status"]
+    assert st == {"connected": True, "project_key": "KAN", "base_url": "https://acme.atlassian.net"}
+    admin.post(f"/api/projects/{pid}/sync-jira")  # uses the mock adapter in tests, but keys are recorded
+    cards = [t for m in admin.get(f"/api/projects/{pid}/board").json()["members"] for t in m["tasks"]]
+    assert cards and all(c["jira_url"] == f"https://acme.atlassian.net/browse/{c['jira_key']}" for c in cards)
+
+
+def test_board_tells_each_user_which_person_they_are(client, admin):
+    from tests.conftest import invite_user
+    ids = make_people(admin)
+    pid = make_project(admin, ids)
+    admin.put(f"/api/team/{ids[2]}", {"name": "Chen", "role": "Backend", "skills": [], "capacity_days": 8, "email": "chen@acme.com"})
+    chen = invite_user(client, admin, "chen@acme.com", "member")
+    assert chen.get(f"/api/projects/{pid}/board").json()["me_member_ids"] == [str(ids[2])]
+    assert admin.get(f"/api/projects/{pid}/board").json()["me_member_ids"] == []
+
+
+def test_cannot_remove_a_role_people_still_have(admin):
+    make_people(admin)
+    r = admin.put("/api/settings", {"roles": ["Frontend", "Backend"]})  # DevOps (Esa) would be stranded
+    assert r.status_code == 400 and "Esa" in r.json()["detail"]
+    assert admin.put("/api/settings", {"roles": ["Frontend", "Backend", "DevOps", "Data"]}).status_code == 200

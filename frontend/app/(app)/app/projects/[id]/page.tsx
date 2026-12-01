@@ -1,13 +1,14 @@
 "use client";
 
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Pencil } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { Skeleton, Tabs } from "@/components/ui";
-import { Board, ProjectDetail } from "@/lib/api";
-import { useApi } from "@/lib/hooks";
+import { Button, ConfirmDialog, Dialog, Field, Input, Skeleton, Tabs, Textarea } from "@/components/ui";
+import { api, Board, ProjectDetail } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { attempt, useApi } from "@/lib/hooks";
 
 import { BoardPanel } from "./BoardPanel";
 import { PlanPanel } from "./PlanPanel";
@@ -19,6 +20,12 @@ type Tab = "board" | "prds" | "plan" | "team";
 export default function ProjectPage() {
   const { id } = useParams<{ id: string }>();
   const pid = Number(id);
+  const router = useRouter();
+  const { can } = useAuth();
+  const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
   const project = useApi<ProjectDetail>(`/api/projects/${pid}`);
   const board = useApi<Board>(`/api/projects/${pid}/board`);
   const [tab, setTab] = useState<Tab>("board");
@@ -35,10 +42,28 @@ export default function ProjectPage() {
   return (
     <>
       <Link href="/app/projects" className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg"><ArrowLeft size={15} />All projects</Link>
-      <div className="mb-5">
-        <h1 className="text-2xl font-semibold tracking-tight">{p.name}</h1>
-        {p.description && <p className="mt-1 max-w-2xl text-sm text-muted">{p.description}</p>}
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{p.name}</h1>
+          {p.description && <p className="mt-1 max-w-2xl text-sm text-muted">{p.description}</p>}
+        </div>
+        {can("lead") && <Button variant="secondary" size="sm" onClick={() => { setName(p.name); setDesc(p.description); setEditing(true); }}><Pencil size={14} />Edit project</Button>}
       </div>
+      <Dialog open={editing} onClose={() => setEditing(false)} title="Edit project">
+        <form className="space-y-4" onSubmit={async (e) => { e.preventDefault(); if (await attempt(() => api(`/api/projects/${pid}`, { method: "PUT", json: { name, description: desc } }), "Project updated")) { setEditing(false); reloadAll(); } }}>
+          <Field label="Project name"><Input required value={name} onChange={(e) => setName(e.target.value)} /></Field>
+          <Field label="What is it about?"><Textarea rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
+          <div className="flex items-center justify-between pt-1">
+            {can("admin") ? <Button type="button" variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger" onClick={() => { setEditing(false); setDeleting(true); }}>Delete project…</Button> : <span />}
+            <div className="flex gap-2"><Button type="button" variant="secondary" onClick={() => setEditing(false)}>Cancel</Button><Button type="submit" disabled={!name.trim()}>Save</Button></div>
+          </div>
+        </form>
+      </Dialog>
+      <ConfirmDialog open={deleting} title={`Delete “${p.name}”?`} confirmLabel="Delete project" danger onClose={() => setDeleting(false)}
+        onConfirm={async () => { if (await attempt(() => api(`/api/projects/${pid}`, { method: "DELETE" }), "Project deleted")) router.push("/app/projects"); }}>
+        This removes the project, its {p.prd_count} document{p.prd_count === 1 ? "" : "s"} and all {p.task_count} task{p.task_count === 1 ? "" : "s"} from Taskloom.
+        {p.synced_count > 0 && <> <b className="text-fg">{p.synced_count} ticket{p.synced_count === 1 ? "" : "s"} already sent to Jira will stay in Jira</b>, so delete them there if you no longer need them.</>}
+      </ConfirmDialog>
       <Tabs<Tab> value={tab} onChange={setTab} tabs={[
         { id: "board", label: "Board", count: board.data.totals.tasks },
         { id: "prds", label: "Documents", count: p.prd_count },

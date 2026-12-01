@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { AuthCard } from "@/components/AuthCard";
 import { Button, Field, Input, Spinner } from "@/components/ui";
@@ -22,6 +22,7 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => { if (window.location.search.includes("expired")) setError("Your session ended. Please sign in again."); }, []);
 
   const submit = async (e: React.FormEvent, em = email, pw = password) => {
     e.preventDefault();
