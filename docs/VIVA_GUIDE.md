@@ -34,7 +34,7 @@ Answer in your own words. If you can't, open the file named in brackets and read
 21. **Bug story (shows rigour):** reading tickets back from the live Jira showed the dependency links were reversed; fixed and covered by a test.
 
 ## Engineering
-22. **How is it tested?** 68 backend tests (~89% coverage), a 41-check + 5-check real-browser suite across every role, CI on every push. [`backend/tests`, `e2e/`]
+22. **How is it tested?** 72 backend tests (~89% coverage) and an 87-check real-browser suite across every role. A CI workflow file exists locally but is not published to GitHub. [`backend/tests`, `e2e/`]
 23. **How is it deployed?** `docker compose up --build`: PostgreSQL, backend, frontend. [`docker-compose.yml`]
 
 ## Be ready to admit
